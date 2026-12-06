@@ -6,6 +6,7 @@ const { helpButton } = require("./help");
 
 const ICON = {
   grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/>',
   graph: '<circle cx="6" cy="6" r="3"/><circle cx="18" cy="8" r="3"/><circle cx="10" cy="18" r="3"/><path d="M8.5 7.5l7 .5M7.5 8.5l1.5 7M16 10.5l-4 5"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
   archive: '<path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/>',
@@ -49,6 +50,7 @@ function render(model, { css, archive, token = null, version = null }) {
   <nav aria-label="Main" class="basis-16 shrink-0 flex flex-col items-center gap-3 py-5 max-sm:basis-full max-sm:flex-row max-sm:px-4 max-sm:py-3">
     <div class="w-9 h-9 rounded-[10px] bg-crail text-white flex items-center justify-center font-bold text-[13px]">SA</div>
     ${navLink("overview", "#overview", "Overview", "grid")}
+    ${navLink("sessions", "#sessions", "Sessions", "list")}
     ${navLink("graph", "#graph", "Idea graph", "graph")}
   </nav>
 
@@ -80,6 +82,7 @@ function render(model, { css, archive, token = null, version = null }) {
         ${token ? `<button type="button" id="refreshBtn" title="Load the latest code and UI, and re-scan your sessions" class="flex items-center gap-2 bg-white border border-line rounded-[10px] px-3 min-h-[44px] text-[13px] font-semibold text-ink hover:border-ink">${icon("refresh", "w-4 h-4")}<span>Refresh</span></button>` : ""}
         <div role="group" aria-label="View" class="flex bg-white border border-line rounded-[10px] p-[3px]">
           <a href="#overview" data-tab="overview" class="rounded-lg px-3.5 py-2 text-[13px] font-semibold">Overview</a>
+          <a href="#sessions" data-tab="sessions" class="rounded-lg px-3.5 py-2 text-[13px] font-semibold">Sessions</a>
           <a href="#graph" data-tab="graph" class="rounded-lg px-3.5 py-2 text-[13px] font-semibold">Idea graph</a>
         </div>
       </div>
@@ -147,6 +150,21 @@ function render(model, { css, archive, token = null, version = null }) {
           <div id="decisions" class="flex flex-col gap-2.5"></div>
         </section>
       </div>
+    </div>
+
+    <!-- All sessions -->
+    <div id="viewSessions" class="hidden flex-col gap-[18px]">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div class="flex flex-col gap-1.5">
+          <h2 class="m-0 text-[26px] font-bold tracking-tight">Sessions</h2>
+          <span id="sessionsSummary" class="eyebrow"></span>
+        </div>
+      </div>
+      <div id="sessionsControls" class="flex flex-wrap items-center gap-2.5"></div>
+      <section aria-label="All sessions" class="card px-2 py-1 flex flex-col">
+        <div id="sessionsList" class="flex flex-col"></div>
+        <div id="sessionsMore" class="flex justify-center py-3 empty:hidden"></div>
+      </section>
     </div>
 
     <!-- Idea graph -->

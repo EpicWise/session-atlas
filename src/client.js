@@ -83,17 +83,18 @@
   // --- overview ------------------------------------------------------------------
   function kpis() {
     const k = A.kpis;
-    const tile = (label, value, sub, dark) =>
+    // Every number opens the list behind it.
+    const tile = (label, value, sub, href, dark) =>
       dark
-        ? `<div class="rounded-[12px] bg-ink px-4 py-3.5 flex flex-col gap-1.5"><span class="font-mono text-[11px] text-cloudy">${label}</span><span class="text-3xl font-semibold tracking-tight text-white">${value}</span><span class="text-xs text-[#E9A88E]">${sub}</span></div>`
-        : `<div class="card rounded-[12px] px-4 py-3.5 flex flex-col gap-1.5"><span class="eyebrow">${label}</span><span class="text-3xl font-semibold tracking-tight">${value}</span><span class="text-xs text-muted">${sub}</span></div>`;
+        ? `<a href="${href}" class="rounded-[12px] bg-ink px-4 py-3.5 flex flex-col gap-1.5 hover:ring-2 hover:ring-ink/30 transition-shadow"><span class="font-mono text-[11px] text-cloudy">${label}</span><span class="text-3xl font-semibold tracking-tight text-white">${value}</span><span class="text-xs text-[#E9A88E]">${sub}</span></a>`
+        : `<a href="${href}" class="card rounded-[12px] px-4 py-3.5 flex flex-col gap-1.5 hover:border-ink transition-colors"><span class="eyebrow">${label}</span><span class="text-3xl font-semibold tracking-tight text-ink">${value}</span><span class="text-xs text-muted">${sub}</span></a>`;
     $("#kpis").innerHTML = [
-      tile("Sessions · 7d", k.sessions7, `of ${k.sessions} all-time`),
-      tile("Est. spend · 7d", `$${Math.round(k.spend7).toLocaleString()}`, `$${Math.round(k.spend).toLocaleString()} all-time · ${num(k.tokens7)} tokens`),
-      tile("Subagents · 7d", k.subagents7, `${k.subagents} all-time`),
-      tile("Projects · 7d", k.repos7, k.topRepo7 ? `most: ${esc(cut(k.topRepo7, 22))}` : "—"),
-      tile("PRs · 7d", k.prs7, `${k.merged7} merged · ${k.commits7} commits`),
-      tile("Open decisions", k.openDecisions, `${k.clusters} idea clusters`, true),
+      tile("Sessions · 7d", k.sessions7, `of ${k.sessions} all-time`, "#sessions?range=7d"),
+      tile("Est. spend · 7d", `$${Math.round(k.spend7).toLocaleString()}`, `$${Math.round(k.spend).toLocaleString()} all-time · ${num(k.tokens7)} tokens`, "#sessions?range=7d&sort=cost"),
+      tile("Subagents · 7d", k.subagents7, `${k.subagents} all-time`, "#sessions?range=7d&sort=subagents"),
+      tile("Projects · 7d", k.repos7, k.topRepo7 ? `most: ${esc(cut(k.topRepo7, 22))}` : "—", "#sessions?range=7d&sort=project"),
+      tile("PRs · 7d", k.prs7, `${k.merged7} merged · ${k.commits7} commits`, "#sessions?range=7d&only=prs"),
+      tile("Open decisions", k.openDecisions, `${k.clusters} idea clusters`, "#overview?to=decisions", true),
     ].join("");
   }
 
@@ -502,7 +503,7 @@
       return `<div class="flex flex-col gap-2.5 rounded-[12px] bg-pampas-50 p-3">
         <div class="flex items-center justify-between"><span class="eyebrow uppercase">${name}</span><span class="font-mono text-[11px] text-muted">${list.length}</span></div>
         ${cards || `<span class="text-xs text-muted">—</span>`}
-        ${list.length > 4 ? `<span class="text-xs text-muted">+${list.length - 4} more</span>` : ""}
+        ${list.length > 4 ? `<a href="#graph" class="text-xs text-ink underline underline-offset-4">+${list.length - 4} more</a>` : ""}
       </div>`;
     }).join("");
   }
@@ -973,6 +974,150 @@
     if (open.data) drawTranscript(false);
   });
 
+  // --- sessions list -----------------------------------------------------------------
+  // Every session, filterable and sortable. Filters live in the URL so the
+  // number tiles can link straight to a view, and Back works.
+  const yieldClass = new Map((A.yield?.sessions?.items || []).map(i => [i.id, i.cls]));
+  const SORTS = { recent: "Most recent", cost: "Most expensive", yield: "Best yield", subagents: "Most subagents", project: "By project" };
+  let listShown = 80;
+
+  function dayLabel(ts) {
+    const d = new Date(ts), today = new Date();
+    const diff = Math.round((new Date(today.toDateString()) - new Date(d.toDateString())) / 864e5);
+    if (diff === 0) return "Today";
+    if (diff === 1) return "Yesterday";
+    if (diff < 7) return d.toLocaleDateString(undefined, { weekday: "long" });
+    return d.toLocaleDateString(undefined, { month: "long", day: "numeric", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
+  }
+
+  function sessionRow(s) {
+    const cls = yieldClass.get(s.id);
+    const yieldChip = cls ? `<span class="chip ${CLASS[cls].chip} whitespace-nowrap">${CLASS[cls].name}</span>` : "";
+    const idea = s.cluster && clusters.get(s.cluster);
+    const branch = s.branches[s.branches.length - 1];
+    const meta = [s.repo, branch, idea ? `idea: ${cut(idea.name, 40)}` : ""].filter(Boolean).join(" · ");
+    const prs = s.prs.length ? `${s.prsMerged || 0}/${s.prs.length} PRs merged` : s.commits ? `${s.commits} commits` : s.edits ? `${s.edits} files` : `${s.prompts} prompts`;
+    return `<div data-row="${s.id}" class="group grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 items-center rounded-[10px] px-3 py-3 border-b border-line-soft hover:bg-pampas-50 cursor-pointer">
+      <div class="flex flex-col gap-1 min-w-0">
+        <a href="#session/${s.id}" class="text-sm font-semibold text-ink leading-snug truncate hover:underline underline-offset-4">${esc(s.title)}</a>
+        <span class="font-mono text-[11px] text-muted truncate">${esc(meta)}</span>
+        <span class="text-xs text-ink-soft truncate">${esc(cut(plain(s.lastSpeaker === "user" ? "You: " + s.lastPrompt : s.lastAssistant || s.lastPrompt), 160))}</span>
+      </div>
+      <div class="flex flex-wrap items-center justify-end gap-x-4 gap-y-1.5">
+        ${yieldChip}
+        <span class="font-mono text-xs text-ink-soft whitespace-nowrap">${prs}</span>
+        <span class="font-mono text-xs text-ink whitespace-nowrap w-14 text-right">$${(s.cost || 0) >= 10 ? Math.round(s.cost) : (s.cost || 0).toFixed(2)}</span>
+        <span class="font-mono text-[11px] text-muted whitespace-nowrap w-24 text-right">${when(s.last)}</span>
+        ${window.ATLAS_TOKEN ? `<button type="button" data-continue="${s.id}" class="btn border border-line bg-white text-ink hover:border-ink">Continue</button>` : copyButton(resumeCmd(s), "Copy resume")}
+      </div>
+    </div>`;
+  }
+
+  function sessionsView(params) {
+    const range = params.get("range") || "all";
+    const sort = SORTS[params.get("sort")] ? params.get("sort") : "recent";
+    const only = params.get("only") || "";
+    const project = params.get("project") || "";
+    const q = (params.get("q") || "").trim();
+    const days = { "7d": 7, "30d": 30 }[range];
+    const toks = tokensOf(q);
+    const now = Date.now();
+
+    let list = A.sessions.filter(s => {
+      if (days && now - new Date(s.last) > days * 864e5) return false;
+      if (project && s.repo !== project) return false;
+      if (only === "prs" && !s.prs.length) return false;
+      if (only === "edits" && !s.edits) return false;
+      if (toks.length && !hasAll([s.title, s.repo, ...s.branches, ...s.tickets, ...s.files, s.firstPrompt, s.lastPrompt].join(" ").toLowerCase(), toks)) return false;
+      return true;
+    });
+    const by = {
+      recent: (a, b) => String(b.last).localeCompare(String(a.last)),
+      cost: (a, b) => (b.cost || 0) - (a.cost || 0),
+      yield: (a, b) => (b.work || 0) / Math.max(b.cost || 0, 0.01) - (a.work || 0) / Math.max(a.cost || 0, 0.01),
+      subagents: (a, b) => b.subagents - a.subagents,
+      project: (a, b) => a.repo.localeCompare(b.repo) || String(b.last).localeCompare(String(a.last)),
+    }[sort];
+    list.sort(by);
+
+    // Controls
+    const repos = [...new Set(A.sessions.map(s => s.repo))].sort((a, b) => a.localeCompare(b));
+    const seg = (key, value, label, cur) =>
+      `<button type="button" data-set="${key}=${value}" aria-pressed="${cur === value}" class="px-3 min-h-[36px] text-xs font-semibold ${cur === value ? "bg-ink text-white" : "text-ink hover:bg-pampas-50"}">${label}</button>`;
+    const total = list.reduce((n, s) => n + (s.cost || 0), 0);
+    $("#sessionsControls").innerHTML = `
+      <label class="flex items-center gap-2 bg-white border border-line rounded-[10px] px-3 min-h-[40px] text-[13px] text-muted focus-within:border-ink flex-[1_1_240px] max-w-md">
+        <span class="sr-only">Filter sessions</span>
+        <input id="sessionsFilter" type="search" value="${esc(q)}" placeholder="Filter by title, repo, branch, ticket, file" class="bg-transparent outline-none w-full text-ink placeholder:text-muted">
+      </label>
+      <div role="group" aria-label="Time range" class="flex border border-line rounded-[10px] overflow-hidden bg-white">${seg("range", "7d", "7 days", range)}${seg("range", "30d", "30 days", range)}${seg("range", "all", "All", range)}</div>
+      <label class="flex items-center gap-2 text-xs text-muted"><span>Project</span>
+        <select data-param="project" class="bg-white border border-line rounded-[10px] min-h-[40px] px-2 text-[13px] text-ink"><option value="">All projects</option>${repos.map(r => `<option ${r === project ? "selected" : ""} value="${esc(r)}">${esc(r)}</option>`).join("")}</select></label>
+      <label class="flex items-center gap-2 text-xs text-muted"><span>Show</span>
+        <select data-param="only" class="bg-white border border-line rounded-[10px] min-h-[40px] px-2 text-[13px] text-ink"><option value="">All sessions</option><option ${only === "prs" ? "selected" : ""} value="prs">With PRs</option><option ${only === "edits" ? "selected" : ""} value="edits">That edited files</option></select></label>
+      <label class="flex items-center gap-2 text-xs text-muted"><span>Sort</span>
+        <select data-param="sort" class="bg-white border border-line rounded-[10px] min-h-[40px] px-2 text-[13px] text-ink">${Object.entries(SORTS).map(([k, v]) => `<option ${k === sort ? "selected" : ""} value="${k}">${v}</option>`).join("")}</select></label>`;
+    $("#sessionsSummary").textContent = `${list.length} of ${A.sessions.length} sessions · $${Math.round(total).toLocaleString()} estimated`;
+
+    // Rows, with headings by day (recent) or project.
+    const head = text => `<h3 class="m-0 pt-4 pb-1 px-3 eyebrow uppercase">${esc(text)}</h3>`;
+    const rows = [];
+    let lastHead = null;
+    for (const s of list.slice(0, listShown)) {
+      const h = sort === "recent" ? dayLabel(s.last) : sort === "project" ? s.repo : null;
+      if (h && h !== lastHead) rows.push(head(h)), (lastHead = h);
+      rows.push(sessionRow(s));
+    }
+    $("#sessionsList").innerHTML =
+      rows.join("") ||
+      `<div class="px-3 py-10 text-center text-sm text-muted">No sessions match these filters. <button type="button" data-set="reset" class="underline underline-offset-4 text-ink">Clear filters</button></div>`;
+    $("#sessionsMore").innerHTML = list.length > listShown ? `<button type="button" data-more class="btn border border-line bg-white text-ink hover:border-ink">Show ${Math.min(80, list.length - listShown)} more of ${list.length - listShown}</button>` : "";
+  }
+
+  // Filters update the URL in place (no new history entry per keystroke).
+  function setSessionParam(key, value) {
+    const [, qs = ""] = location.hash.split("?");
+    const p = new URLSearchParams(qs);
+    if (key === "reset") ["range", "sort", "only", "project", "q"].forEach(k => p.delete(k));
+    else if (!value || (key === "range" && value === "all") || (key === "sort" && value === "recent")) p.delete(key);
+    else p.set(key, value);
+    listShown = 80;
+    const hash = `#sessions${p.toString() ? `?${p}` : ""}`;
+    history.replaceState(null, "", hash);
+    sessionsView(p);
+  }
+
+  $("#viewSessions").addEventListener("click", e => {
+    const set = e.target.closest("[data-set]");
+    if (set) {
+      const [k, v] = set.dataset.set.split("=");
+      return setSessionParam(k, v);
+    }
+    if (e.target.closest("[data-more]")) {
+      listShown += 80;
+      return sessionsView(new URLSearchParams(location.hash.split("?")[1] || ""));
+    }
+    // A click anywhere on a row opens it; buttons and links keep their own action.
+    const row = e.target.closest("[data-row]");
+    if (row && !e.target.closest("a, button")) go(`#session/${row.dataset.row}`);
+  });
+  $("#viewSessions").addEventListener("change", e => {
+    const sel = e.target.closest("[data-param]");
+    if (sel) setSessionParam(sel.dataset.param, sel.value);
+  });
+  let filterTimer = null;
+  $("#viewSessions").addEventListener("input", e => {
+    if (e.target.id !== "sessionsFilter") return;
+    clearTimeout(filterTimer);
+    const v = e.target.value;
+    filterTimer = setTimeout(() => {
+      setSessionParam("q", v.trim());
+      const box = $("#sessionsFilter");
+      box.focus();
+      box.setSelectionRange(v.length, v.length);
+    }, 150);
+  });
+
   // --- continue a session: terminal + in-page chat ------------------------------------
   const apiPost = (path, body) =>
     fetch(path, { method: "POST", headers: { "x-atlas-token": window.ATLAS_TOKEN, "content-type": "application/json" }, body: JSON.stringify(body || {}) });
@@ -1295,22 +1440,26 @@
   }
 
   function route() {
-    const [view, a, b] = location.hash.replace(/^#/, "").split("/");
+    const [path, qs = ""] = location.hash.replace(/^#/, "").split("?");
+    const params = new URLSearchParams(qs);
+    const [view, a, b] = path.split("/");
     const graphView = view === "graph";
     const sessionView = view === "session";
+    const listView = view === "sessions";
     const show = (el, on) => {
       $(el).classList.toggle("hidden", !on);
       $(el).classList.toggle("flex", on);
     };
-    show("#viewOverview", !graphView && !sessionView);
+    show("#viewOverview", !graphView && !sessionView && !listView);
     show("#viewGraph", graphView);
     show("#viewSession", sessionView);
+    show("#viewSessions", listView);
     if (!sessionView && live) {
       live.close();
       live = null;
     }
     document.querySelectorAll("[data-tab]").forEach(el => {
-      const on = el.dataset.tab === (graphView ? "graph" : sessionView ? "" : "overview");
+      const on = el.dataset.tab === (graphView ? "graph" : listView ? "sessions" : sessionView ? "" : "overview");
       el.classList.toggle("bg-ink", on);
       el.classList.toggle("text-white", on);
       el.classList.toggle("text-muted", !on);
@@ -1321,10 +1470,14 @@
       showGraph(a, b);
     }
     if (sessionView) showSession(a, b);
-    const viewKey = graphView ? `graph/${current.cluster}` : sessionView ? `session/${a}/${b || ""}` : "overview";
+    if (listView) sessionsView(params);
+    const viewKey = graphView ? `graph/${current.cluster}` : sessionView ? `session/${a}/${b || ""}` : listView ? "sessions" : "overview";
     // Picking a session inside the same idea keeps your place on the page.
     if (viewKey !== lastView) window.scrollTo({ top: 0 });
     lastView = viewKey;
+    if (!graphView && !sessionView && !listView && params.get("to") === "decisions") {
+      $('section[aria-label="Decision log"]')?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   }
 
   function activate(target) {
