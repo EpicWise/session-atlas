@@ -9,13 +9,14 @@ const ICON = {
   graph: '<circle cx="6" cy="6" r="3"/><circle cx="18" cy="8" r="3"/><circle cx="10" cy="18" r="3"/><path d="M8.5 7.5l7 .5M7.5 8.5l1.5 7M16 10.5l-4 5"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
   archive: '<path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>',
 };
 const icon = (name, cls = "w-[18px] h-[18px]") =>
   `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[name]}</svg>`;
 
 const esc = v => String(v ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
 
-function render(model, { css, archive, token = null }) {
+function render(model, { css, archive, token = null, version = null }) {
   const client = fs.readFileSync(path.join(__dirname, "client.js"), "utf8");
   const { fullGraph, texts, ...data } = model;
   const json = JSON.stringify(data).replace(/</g, "\\u003c");
@@ -57,6 +58,7 @@ function render(model, { css, archive, token = null }) {
       <div class="flex flex-col gap-1.5">
         <div class="flex flex-wrap items-baseline gap-3">
           <h1 class="m-0 text-[26px] font-bold tracking-tight">Session Atlas</h1>
+          <div id="versionBox" class="relative flex items-center gap-1.5"></div>
           <span class="eyebrow tracking-[0.08em]">LOCAL ONLY · NOTHING LEAVES THIS MACHINE</span>
         </div>
         <div class="flex flex-wrap gap-3.5 text-xs text-muted">
@@ -75,6 +77,7 @@ function render(model, { css, archive, token = null }) {
           </label>
           <div id="searchResults" role="listbox" class="hidden absolute right-0 top-[52px] z-40 w-[min(600px,92vw)] max-h-[72vh] overflow-y-auto card shadow-[0_16px_40px_rgba(35,33,30,0.18)] p-2 flex-col"></div>
         </div>
+        ${token ? `<button type="button" id="refreshBtn" title="Load the latest code and UI, and re-scan your sessions" class="flex items-center gap-2 bg-white border border-line rounded-[10px] px-3 min-h-[44px] text-[13px] font-semibold text-ink hover:border-ink">${icon("refresh", "w-4 h-4")}<span>Refresh</span></button>` : ""}
         <div role="group" aria-label="View" class="flex bg-white border border-line rounded-[10px] p-[3px]">
           <a href="#overview" data-tab="overview" class="rounded-lg px-3.5 py-2 text-[13px] font-semibold">Overview</a>
           <a href="#graph" data-tab="graph" class="rounded-lg px-3.5 py-2 text-[13px] font-semibold">Idea graph</a>
@@ -246,7 +249,14 @@ function render(model, { css, archive, token = null }) {
 
   </main>
 </div>
-<script>window.ATLAS = ${json}; window.ATLAS_TOKEN = ${JSON.stringify(token)};</script>
+<div id="restartOverlay" role="status" aria-live="polite" class="hidden fixed inset-0 z-50 bg-pampas/80 backdrop-blur-sm items-center justify-center p-4">
+  <div class="card p-6 w-[min(420px,92vw)] flex flex-col items-center gap-3 text-center shadow-[0_16px_40px_rgba(35,33,30,0.18)]">
+    <svg class="w-8 h-8 text-ink animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity="0.2" stroke-width="3"/><path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+    <strong id="restartTitle" class="text-base">Refreshing Session Atlas</strong>
+    <span id="restartText" class="text-sm text-muted leading-relaxed">Loading the latest code and UI, and re-scanning your sessions. This takes about 15 seconds.</span>
+  </div>
+</div>
+<script>window.ATLAS = ${json}; window.ATLAS_TOKEN = ${JSON.stringify(token)}; window.ATLAS_VERSION = ${JSON.stringify(version).replace(/</g, "\\u003c")};</script>
 <script>${client}</script>
 </body>
 </html>`;

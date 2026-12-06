@@ -43,3 +43,29 @@ Options: `--projects <dir>` (default `~/.claude/projects`), `--out <file>`, `--a
   subagents linked to the call that spawned them) and stream a "changed" event while a session is still being written.
 - `src/chat.js` runs a message through the Agent SDK (`resume`, `forkSession`, `resumeSessionAt`, `canUseTool`).
 - `session-atlas.graph.json` is the full graph export, for reuse elsewhere.
+
+## Versions, updates and refresh
+
+- The page shows the running version next to the title (`*` means local changes); it links to that release's notes.
+- **Refresh** (with `serve`) restarts Session Atlas in place, in the same terminal, so new code, UI and styles load and
+  every session is re-scanned. It needs Node's `process.execve` (Node 23.11+); on older Node it re-scans without restarting.
+- When GitHub has a newer release, an **Update** notice shows its notes. On a clean checkout of `main`, **Update & restart**
+  runs `git pull --ff-only` (and `npm ci` if dependencies changed), then refreshes. The check only asks GitHub for this
+  repository's latest release; turn it off with `--no-update-check`.
+
+## Releases
+
+Releases are automatic. Every push to `main` runs [semantic-release](https://semantic-release.gitbook.io/) in GitHub
+Actions (`.github/workflows/release.yml`). It reads [Conventional Commit](https://www.conventionalcommits.org/) messages
+since the last tag and:
+
+| Commit message starts with | Release |
+|---|---|
+| `fix: …` | patch (0.2.0 → 0.2.1) |
+| `feat: …` | minor (0.2.1 → 0.3.0) |
+| `feat!: …` or a `BREAKING CHANGE:` footer | major |
+| `docs:`, `chore:`, `refactor:`, `test:`, `ci:` … | no release |
+
+It then updates `CHANGELOG.md` and the version in `package.json`, tags `vX.Y.Z`, and publishes a GitHub Release with
+the notes. Nothing is published to npm. Preview the next release locally with `GITHUB_TOKEN=$(gh auth token) npm run release:dry`.
+

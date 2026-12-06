@@ -1174,6 +1174,120 @@
     setTimeout(() => (b.textContent = "Open in Terminal"), 2500);
   });
 
+  // --- version, updates and refresh ----------------------------------------------------
+  const V = window.ATLAS_VERSION || {};
+  const releaseUrl = (repo, v) => (repo ? `https://github.com/${repo}/releases${v ? `/tag/v${v}` : ""}` : null);
+
+  function drawVersion(info) {
+    const cur = info?.current || V;
+    if (!cur.version) return;
+    const link = releaseUrl(cur.repo, cur.version);
+    const chip = `<a ${link ? `href="${link}" target="_blank" rel="noopener"` : ""} title="${esc(`Running v${cur.version}${cur.commit ? ` (${cur.commit}${cur.dirty ? ", local changes" : ""})` : ""}. Opens the release notes.`)}" class="font-mono text-[11px] text-muted border border-line rounded-full px-2 py-0.5 hover:border-ink hover:text-ink">v${esc(cur.version)}${cur.dirty ? "*" : ""}</a>`;
+    let update = "";
+    if (info?.updateAvailable) {
+      const l = info.latest;
+      const can = info.updatable?.ok;
+      update = `
+        <button type="button" data-update-toggle aria-expanded="false" class="chip bg-crail text-white hover:bg-crail-700">Update · v${esc(l.version)}</button>
+        <div data-update-panel role="dialog" aria-label="What's new in v${esc(l.version)}" class="hidden absolute left-0 top-9 z-40 w-[min(460px,90vw)] card shadow-[0_16px_40px_rgba(35,33,30,0.18)] p-4 flex-col gap-3">
+          <div class="flex items-baseline justify-between gap-2">
+            <strong class="text-sm">What's new in v${esc(l.version)}</strong>
+            <span class="font-mono text-[11px] text-muted">${l.publishedAt ? day(l.publishedAt) : ""}</span>
+          </div>
+          <div class="text-[13px] leading-relaxed text-ink-soft max-h-[320px] overflow-y-auto">${md(l.notes || "No release notes.")}</div>
+          ${can ? `<button type="button" data-update-run class="btn bg-crail text-white hover:bg-crail-700 self-start px-4">Update & restart</button>`
+                : `<p class="m-0 text-xs text-muted">${esc(info.updatable?.reason || "Update this copy manually.")}</p>`}
+          ${l.url ? `<a href="${esc(l.url)}" target="_blank" rel="noopener" class="text-xs text-ink underline underline-offset-4 self-start">View on GitHub</a>` : ""}
+        </div>`;
+    }
+    $("#versionBox").innerHTML = chip + update;
+  }
+
+  // Wait for the restarted server (it has a new token) before reloading the page.
+  function waitForRestart(title, text) {
+    $("#restartTitle").textContent = title;
+    $("#restartText").textContent = text;
+    const overlay = $("#restartOverlay");
+    overlay.classList.remove("hidden");
+    overlay.classList.add("flex");
+    const oldToken = window.ATLAS_TOKEN;
+    const started = Date.now();
+    const poll = async () => {
+      try {
+        const html = await fetch(`/?ping=${Date.now()}`, { cache: "no-store" }).then(r => (r.ok ? r.text() : ""));
+        const token = /window\.ATLAS_TOKEN = "([0-9a-f]+)"/.exec(html)?.[1];
+        if (token && token !== oldToken) return location.reload();
+      } catch {
+        // Not listening yet: the new process is still scanning.
+      }
+      if (Date.now() - started > 120000) {
+        $("#restartText").textContent = "This is taking longer than expected. Check the terminal running Session Atlas, then reload this page.";
+        return;
+      }
+      setTimeout(poll, 1000);
+    };
+    setTimeout(poll, 800);
+  }
+
+  async function refresh(kind) {
+    if (chat.running) return alertInline("A message is still running. Stop it or wait, then refresh.");
+    const btn = $("#refreshBtn");
+    if (btn) btn.disabled = true;
+    try {
+      const res = await apiPost(kind === "update" ? "/api/update" : "/api/reload");
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || res.status);
+      if (body.mode === "restarting") {
+        waitForRestart(
+          kind === "update" ? `Updating to v${body.to}` : "Refreshing Session Atlas",
+          kind === "update"
+            ? `Downloaded v${body.to}${body.installed ? " and its dependencies" : ""}. Restarting and re-scanning your sessions…`
+            : "Loading the latest code and UI, and re-scanning your sessions. This takes about 15 seconds."
+        );
+      } else location.reload();
+    } catch (err) {
+      alertInline(`Couldn't ${kind === "update" ? "update" : "refresh"}: ${err.message}`);
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  // A short message under the header, instead of a blocking browser dialog.
+  function alertInline(text) {
+    let el = $("#inlineAlert");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "inlineAlert";
+      el.setAttribute("role", "alert");
+      el.className = "card rounded-[12px] px-4 py-3 text-[13px] text-crail-700 border-crail";
+      $("main header").insertAdjacentElement("afterend", el);
+    }
+    el.textContent = text;
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.remove(), 8000);
+  }
+
+  $("#refreshBtn")?.addEventListener("click", () => refresh("reload"));
+  document.addEventListener("click", e => {
+    const box = $("#versionBox");
+    const toggle = e.target.closest("[data-update-toggle]");
+    const panel = box?.querySelector("[data-update-panel]");
+    if (toggle && panel) {
+      const open = panel.classList.contains("hidden");
+      panel.classList.toggle("hidden", !open);
+      panel.classList.toggle("flex", open);
+      toggle.setAttribute("aria-expanded", String(open));
+    } else if (e.target.closest("[data-update-run]")) {
+      refresh("update");
+    } else if (panel && !e.target.closest("#versionBox")) {
+      panel.classList.add("hidden");
+      panel.classList.remove("flex");
+      box.querySelector("[data-update-toggle]")?.setAttribute("aria-expanded", "false");
+    }
+  });
+
+  drawVersion(null);
+  if (window.ATLAS_TOKEN) api("/api/version").then(drawVersion).catch(() => {});
+
   // --- routing -----------------------------------------------------------------------
   function go(hash) {
     if (location.hash === hash) route();

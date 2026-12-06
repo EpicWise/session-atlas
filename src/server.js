@@ -14,6 +14,7 @@ const { execFile } = require("child_process");
 const { transcript, subagentTranscript } = require("./transcript");
 const { parseSession } = require("./scan");
 const { runChat } = require("./chat");
+const version = require("./version");
 
 const PERMISSION_TIMEOUT = 10 * 60 * 1000;
 
@@ -103,7 +104,7 @@ function searchText(index, sessionsById, q, limit = 25) {
   return hits.slice(0, limit);
 }
 
-function serve({ model, html, port = 4317, projectsDir, onRebuild, texts = new Map() }) {
+function serve({ model, html, port = 4317, projectsDir, onRebuild, onRestart, texts = new Map() }) {
   const index = new Map([...texts].map(([id, text]) => [id, { text, lower: text.toLowerCase() }]));
   const token = crypto.randomBytes(24).toString("hex");
   let state = { model, html: html(model, token) };
@@ -135,6 +136,18 @@ function serve({ model, html, port = 4317, projectsDir, onRebuild, texts = new M
       const s = sessionOf(m[1]);
       if (!s) return send(res, 404, { error: "unknown session" });
       return send(res, 200, { ...transcript(s.file), running: runs.has(s.id) });
+    }
+    if (url.pathname === "/api/version") {
+      const cur = version.current();
+      const latest = await version.latest(cur.repo, { force: url.searchParams.get("check") === "1" });
+      const updateAvailable = Boolean(latest && latest.version && version.newer(latest.version, cur.version));
+      return send(res, 200, {
+        current: cur,
+        latest,
+        updateAvailable,
+        updatable: updateAvailable ? version.updatable() : null,
+        canRestart: typeof process.execve === "function",
+      });
     }
     if (url.pathname === "/api/search") {
       const q = String(url.searchParams.get("q") || "").slice(0, 200);
@@ -277,6 +290,43 @@ function serve({ model, html, port = 4317, projectsDir, onRebuild, texts = new M
       const answer = ["allow", "always", "deny"].includes(body.answer) ? body.answer : "deny";
       p.resolve(answer);
       return send(res, 200, { ok: true });
+    }
+
+    // Refresh: restart in place so new code, UI and sessions are all picked up.
+    // Where the runtime can't restart itself, re-scan sessions and re-read the page.
+    const refresh = async () => {
+      if (onRestart && onRestart(server)) return "restarting";
+      const next = await onRebuild(index);
+      state = { model: next.model || next, html: next.html ? next.html(next.model, token) : html(next, token) };
+      return "rescanned";
+    };
+    if (url.pathname === "/api/reload") {
+      if (runs.size) return send(res, 409, { error: "A message is still running from the page. Stop it or wait, then refresh." });
+      const willRestart = typeof process.execve === "function" && Boolean(onRestart);
+      if (!willRestart) {
+        await refresh();
+        return send(res, 200, { ok: true, mode: "rescanned" });
+      }
+      send(res, 200, { ok: true, mode: "restarting" });
+      // Let the response reach the page before the process is replaced.
+      setTimeout(() => refresh().catch(err => console.error("Refresh failed:", err)), 150);
+      return;
+    }
+    if (url.pathname === "/api/update") {
+      if (runs.size) return send(res, 409, { error: "A message is still running from the page. Stop it or wait, then update." });
+      let result;
+      try {
+        result = version.update();
+      } catch (err) {
+        return send(res, 400, { error: String(err.message || err) });
+      }
+      if (!(typeof process.execve === "function" && onRestart)) {
+        await refresh();
+        return send(res, 200, { ok: true, ...result, mode: "rescanned" });
+      }
+      send(res, 200, { ok: true, ...result, mode: "restarting" });
+      setTimeout(() => refresh().catch(err => console.error("Refresh after update failed:", err)), 150);
+      return;
     }
 
     if (url.pathname === "/api/rebuild" && onRebuild) {

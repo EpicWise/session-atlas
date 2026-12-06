@@ -2,7 +2,7 @@
 // Session Atlas: scan local agent transcripts, build the idea graph, write one HTML file.
 //
 //   session-atlas [--projects ~/.claude/projects] [--out ./session-atlas.html] [--archive] [--open]
-//   session-atlas serve [--port 4317] [--archive] [--open]   (adds transcripts + live updates)
+//   session-atlas serve [--port 4317] [--archive] [--open] [--no-update-check]   (adds transcripts, chat, refresh)
 
 const fs = require("fs");
 const os = require("os");
@@ -58,9 +58,14 @@ function archive(from, to) {
   return { copied, total, dir: to.replace(os.homedir(), "~") };
 }
 
+// Styles are generated from the classes the UI uses, so rebuild them whenever
+// a UI file is newer than the stylesheet (for example after an update).
 function css() {
-  const file = path.join(__dirname, "..", "dist", "atlas.css");
-  if (!fs.existsSync(file)) {
+  const root = path.join(__dirname, "..");
+  const file = path.join(root, "dist", "atlas.css");
+  const sources = ["src/render.js", "src/client.js", "src/help.js", "src/input.css", "tailwind.config.js"].map(f => path.join(root, f));
+  const built = fs.existsSync(file) ? fs.statSync(file).mtimeMs : 0;
+  if (!built || sources.some(f => fs.existsSync(f) && fs.statSync(f).mtimeMs > built)) {
     console.log("Building styles…");
     execFileSync(process.execPath, [require.resolve("tailwindcss/lib/cli.js"), "-i", "src/input.css", "-o", "dist/atlas.css", "--minify"], {
       cwd: path.join(__dirname, ".."),
@@ -94,6 +99,10 @@ function buildModel() {
   return { model, archived };
 }
 
+const { current: currentVersion } = require("../src/version");
+if (flag("no-update-check")) process.env.ATLAS_NO_UPDATE_CHECK = "1";
+const running = currentVersion();
+console.log(`Session Atlas v${running.version}${running.commit ? ` (${running.commit}${running.dirty ? ", local changes" : ""})` : ""}`);
 const styles = css();
 
 if (args[0] === "serve") {
@@ -106,8 +115,19 @@ if (args[0] === "serve") {
     model: first.model,
     port: Number(opt("port", 4317)),
     projectsDir: projects,
-    html: (model, token) => render(model, { css: styles, archive: archived, token }),
+    html: (model, token) => render(model, { css: css(), archive: archived, token, version: currentVersion() }),
     texts: first.model.texts,
+    // Refresh from the page: replace this process with a fresh one (same PID and
+    // terminal), so new code, UI and sessions are all loaded. Needs Node's
+    // process.execve; without it the server re-scans in place instead.
+    onRestart: srv => {
+      if (typeof process.execve !== "function") return false;
+      console.log("Restarting to load the latest code and sessions…");
+      srv.closeAllConnections?.();
+      srv.close();
+      process.execve(process.execPath, [process.execPath, ...process.argv.slice(1)], { ...process.env, ATLAS_RESTARTED: "1" });
+      return true;
+    },
     onRebuild: async index => {
       const next = buildModel().model;
       index.clear();
@@ -115,10 +135,10 @@ if (args[0] === "serve") {
       return next;
     },
   });
-  if (flag("open")) server.on("listening", () => execFileSync("open", [`http://127.0.0.1:${server.address().port}`]));
+  if (flag("open") && !process.env.ATLAS_RESTARTED) server.on("listening", () => execFileSync("open", [`http://127.0.0.1:${server.address().port}`]));
 } else {
   const { model, archived } = buildModel();
-  fs.writeFileSync(out, render(model, { css: styles, archive: archived }));
+  fs.writeFileSync(out, render(model, { css: styles, archive: archived, version: running }));
   fs.writeFileSync(out.replace(/\.html$/, "") + ".graph.json", JSON.stringify(model.fullGraph));
   console.log(`Wrote ${out}`);
   if (flag("open")) execFileSync("open", [out]);

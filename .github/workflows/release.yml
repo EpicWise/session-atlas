@@ -1,0 +1,35 @@
+# Every push to main: semantic-release reads the Conventional Commit messages
+# since the last tag, picks the next version (fix → patch, feat → minor,
+# BREAKING CHANGE → major), updates CHANGELOG.md and package.json, tags it,
+# and publishes a GitHub Release with the notes. Nothing goes to npm.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:css
+      - run: npx semantic-release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

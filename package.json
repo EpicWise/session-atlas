@@ -3,13 +3,22 @@
   "version": "0.1.0",
   "description": "Local-only dashboard and idea graph over your AI coding agent sessions.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/EpicWise/session-atlas.git"
+  },
+  "homepage": "https://github.com/EpicWise/session-atlas#readme",
+  "engines": {
+    "node": ">=22.14"
+  },
   "type": "commonjs",
   "bin": {
     "session-atlas": "bin/atlas.js"
   },
   "scripts": {
     "build:css": "tailwindcss -i src/input.css -o dist/atlas.css --minify",
-    "build": "npm run build:css && node bin/atlas.js"
+    "build": "npm run build:css && node bin/atlas.js",
+    "release:dry": "semantic-release --dry-run --no-ci"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.330",
@@ -17,6 +26,9 @@
     "graphology-communities-louvain": "2.0.1"
   },
   "devDependencies": {
+    "@semantic-release/changelog": "7.0.0",
+    "@semantic-release/git": "11.0.1",
+    "semantic-release": "25.0.9",
     "tailwindcss": "3.4.17"
   }
 }
