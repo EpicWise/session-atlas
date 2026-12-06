@@ -1,4 +1,4 @@
-# Session Atlas (prototype)
+# Session Atlas
 
 Requires Node 18+ and Claude Code. MIT licensed.
 
