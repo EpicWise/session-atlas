@@ -1,6 +1,6 @@
 # Session Atlas
 
-Requires Node 18+ and Claude Code. MIT licensed.
+Requires Node 22.14+ and Claude Code. MIT licensed. Run the tests with `npm test`.
 
 Local-only dashboard and idea graph over your Claude Code sessions. Nothing leaves your machine.
 
@@ -38,6 +38,11 @@ Options: `--projects <dir>` (default `~/.claude/projects`), `--out <file>`, `--a
   Anthropic API rates (override in `~/.session-atlas/pricing.json`). Useful work is files edited + commits + PRs, with
   merges checked through your `gh` login (cached an hour; skip with `--no-gh`). Yield = work ÷ cost, relative to your
   median, or a real break-even if you set what one unit of work is worth.
+- **Speed:** parsed sessions are cached in `~/.session-atlas/cache/` and only changed transcripts are re-read, so a
+  warm start takes well under a second (the first run reads everything). The cache holds conversation text for search,
+  like the transcripts themselves, and never leaves your machine; delete the folder to rebuild it.
+- **Links between sessions:** a ticket links sessions only when you typed it or it's in a branch name. Tickets Claude
+  merely mentions are kept as mentions, used for matching decisions and for search.
 - `src/render.js` + `src/client.js` write one self-contained HTML file styled with Tailwind (palette: Crail, Cloudy, Pampas, White).
 - `src/transcript.js` + `src/server.js` read a conversation on demand (prompts, replies, tool calls with results,
   subagents linked to the call that spawned them) and stream a "changed" event while a session is still being written.

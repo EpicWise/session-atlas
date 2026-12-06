@@ -253,7 +253,7 @@ function render(model, { css, archive, token = null, version = null }) {
   <div class="card p-6 w-[min(420px,92vw)] flex flex-col items-center gap-3 text-center shadow-[0_16px_40px_rgba(35,33,30,0.18)]">
     <svg class="w-8 h-8 text-ink animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity="0.2" stroke-width="3"/><path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
     <strong id="restartTitle" class="text-base">Refreshing Session Atlas</strong>
-    <span id="restartText" class="text-sm text-muted leading-relaxed">Loading the latest code and UI, and re-scanning your sessions. This takes about 15 seconds.</span>
+    <span id="restartText" class="text-sm text-muted leading-relaxed">Loading the latest code and UI, and re-scanning your sessions. This takes a few seconds.</span>
   </div>
 </div>
 <script>window.ATLAS = ${json}; window.ATLAS_TOKEN = ${JSON.stringify(token)}; window.ATLAS_VERSION = ${JSON.stringify(version).replace(/</g, "\\u003c")};</script>

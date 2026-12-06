@@ -1242,7 +1242,7 @@
           kind === "update" ? `Updating to v${body.to}` : "Refreshing Session Atlas",
           kind === "update"
             ? `Downloaded v${body.to}${body.installed ? " and its dependencies" : ""}. Restarting and re-scanning your sessions…`
-            : "Loading the latest code and UI, and re-scanning your sessions. This takes about 15 seconds."
+            : "Loading the latest code and UI, and re-scanning your sessions. This takes a few seconds."
         );
       } else location.reload();
     } catch (err) {

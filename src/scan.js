@@ -227,7 +227,8 @@ function parseSession(file) {
     lastSpeaker: null,
     prompts: 0,
     branches: [],
-    tickets: new Map(),
+    tickets: new Map(), // typed by the person, or in a branch name: these link sessions
+    mentions: new Map(), // only in Claude's replies: too loose to link on
     prs: new Map(),
     models: new Set(),
     spawnedFromBackground: false,
@@ -279,7 +280,7 @@ function parseSession(file) {
       s.lastAssistant = said;
       s.lastSpeaker = "assistant";
       keep(said);
-      ticketsIn(said, s.tickets);
+      ticketsIn(said, s.mentions);
     }
   }
 
@@ -300,6 +301,10 @@ function parseSession(file) {
       }
     }
   } catch {}
+
+  // A ticket in the branch name is as deliberate as one typed in a prompt.
+  for (const b of s.branches) ticketsIn(b.toUpperCase(), s.tickets);
+  for (const t of s.tickets.keys()) s.mentions.delete(t);
 
   const repo = s.cwd ? findRepoRoot(s.cwd) : { main: "unknown", checkout: "unknown" };
   const firstLine = SPAWN_PREFIX.test(s.firstPrompt)
@@ -323,6 +328,7 @@ function parseSession(file) {
     prompts: s.prompts,
     branches: s.branches,
     tickets: Object.fromEntries(s.tickets),
+    mentions: Object.fromEntries(s.mentions),
     prs: [...s.prs.values()],
     models: [...s.models],
     spawnedFromBackground: s.spawnedFromBackground,
@@ -399,23 +405,69 @@ function readDecisionLogs(dirs) {
   return out;
 }
 
-function scan(root) {
+// --- parse cache ------------------------------------------------------------------
+// Parsing every transcript takes seconds; most haven't changed since last time.
+// Each parsed session is cached against its file's size and modified time (and
+// its subagents'). The cache key includes a hash of this file, so any change to
+// the parser throws the cache away.
+const CACHE_FILE = path.join(HOME, ".session-atlas", "cache", "sessions.json");
+const PARSER = require("crypto").createHash("sha1").update(fs.readFileSync(__filename)).digest("hex").slice(0, 12);
+
+function signature(file) {
+  const st = fs.statSync(file);
+  let sig = `${st.size}:${Math.round(st.mtimeMs)}`;
+  const sub = path.join(path.dirname(file), path.basename(file, ".jsonl"), "subagents");
+  try {
+    for (const name of fs.readdirSync(sub).sort()) {
+      if (!name.endsWith(".jsonl")) continue;
+      const s2 = fs.statSync(path.join(sub, name));
+      sig += `|${name}:${s2.size}:${Math.round(s2.mtimeMs)}`;
+    }
+  } catch {}
+  return sig;
+}
+
+function loadCache(file) {
+  try {
+    const c = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (c.parser === PARSER) return c.entries || {};
+  } catch {}
+  return {};
+}
+
+function saveCache(file, entries) {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ parser: PARSER, entries }));
+    fs.renameSync(tmp, file); // never leave a half-written cache behind
+  } catch {}
+}
+
+function scan(root, { cache = true, cacheFile = CACHE_FILE } = {}) {
   const sessions = [];
+  const before = cache ? loadCache(cacheFile) : {};
+  const after = {};
+  let reused = 0;
   for (const file of listSessionFiles(root)) {
     try {
-      const s = parseSession(file);
+      const sig = signature(file);
+      const hit = before[file];
+      const s = hit && hit.sig === sig ? (reused++, hit.session) : parseSession(file);
+      after[file] = { sig, session: s };
       if (s) sessions.push(s);
     } catch (err) {
       console.warn(`skip ${file}: ${err.message}`);
     }
   }
+  if (cache) saveCache(cacheFile, after);
   sessions.sort((a, b) => String(b.last).localeCompare(String(a.last)));
   const dirs = new Set();
   sessions.forEach(s => {
     if (s.cwd) dirs.add(s.cwd);
     if (s.repoPath) dirs.add(s.repoPath);
   });
-  return { sessions, decisions: readDecisionLogs(dirs) };
+  return { sessions, decisions: readDecisionLogs(dirs), reused };
 }
 
 module.exports = { scan, parseSession };
