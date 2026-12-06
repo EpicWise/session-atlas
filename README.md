@@ -39,9 +39,3 @@ Options: `--projects <dir>` (default `~/.claude/projects`), `--out <file>`, `--a
   subagents linked to the call that spawned them) and stream a "changed" event while a session is still being written.
 - `src/chat.js` runs a message through the Agent SDK (`resume`, `forkSession`, `resumeSessionAt`, `canUseTool`).
 - `session-atlas.graph.json` is the full graph export, for reuse elsewhere.
-
-## Legacy
-
-`legacy/generate.js` is the original zero-dependency script this grew from: it writes one static HTML page
-with every session and its full transcript (`node legacy/generate.js [projectsDir] [out.html]`).
-The output contains your conversations, so don't publish it.

@@ -5,3 +5,4 @@ dist/
 *.graph.json
 .playwright-mcp/
 .DS_Store
+legacy/
