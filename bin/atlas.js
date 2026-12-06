@@ -88,6 +88,8 @@ function buildModel() {
     console.log(`Merged PRs: ${m.merged.size} known across ${m.reposChecked}/${m.reposTotal} repos (via gh)`);
   }
   const model = build(data, { merged });
+  // Conversation text stays on the server for search; it is never put in the page.
+  model.texts = new Map(data.sessions.map(s => [s.id, s.searchText || ""]));
   console.log(`Graph: ${model.graph.nodes} nodes, ${model.graph.edges} edges → ${model.clusters.length} idea clusters`);
   return { model, archived };
 }
@@ -105,7 +107,13 @@ if (args[0] === "serve") {
     port: Number(opt("port", 4317)),
     projectsDir: projects,
     html: (model, token) => render(model, { css: styles, archive: archived, token }),
-    onRebuild: async () => buildModel().model,
+    texts: first.model.texts,
+    onRebuild: async index => {
+      const next = buildModel().model;
+      index.clear();
+      for (const [id, text] of next.texts) index.set(id, { text, lower: text.toLowerCase() });
+      return next;
+    },
   });
   if (flag("open")) server.on("listening", () => execFileSync("open", [`http://127.0.0.1:${server.address().port}`]));
 } else {

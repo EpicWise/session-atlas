@@ -80,7 +80,31 @@ function findTranscript(projectsDir, id) {
   return null;
 }
 
-function serve({ model, html, port = 4317, projectsDir, onRebuild }) {
+// Full-text search over what was said in each session. A few MB of text, so a
+// straight scan per query is fast enough; no index needed.
+function searchText(index, sessionsById, q, limit = 25) {
+  const needle = q.toLowerCase().trim();
+  const tokens = needle.split(/\s+/).filter(t => t.length > 1);
+  if (!tokens.length) return [];
+  const hits = [];
+  for (const [id, doc] of index) {
+    if (!tokens.every(t => doc.lower.includes(t))) continue;
+    const phrase = doc.lower.indexOf(needle);
+    const at = phrase >= 0 ? phrase : doc.lower.indexOf(tokens[0]);
+    let count = 0;
+    for (let i = doc.lower.indexOf(tokens[0]); i >= 0 && count < 999; i = doc.lower.indexOf(tokens[0], i + 1)) count++;
+    const from = Math.max(0, at - 90);
+    const to = Math.min(doc.text.length, at + needle.length + 110);
+    const snippet = (from ? "…" : "") + doc.text.slice(from, to).replace(/\s+/g, " ").trim() + (to < doc.text.length ? "…" : "");
+    const last = sessionsById(id)?.last || "";
+    hits.push({ id, snippet, count, phrase: phrase >= 0, last });
+  }
+  hits.sort((a, b) => b.phrase - a.phrase || b.count - a.count || String(b.last).localeCompare(String(a.last)));
+  return hits.slice(0, limit);
+}
+
+function serve({ model, html, port = 4317, projectsDir, onRebuild, texts = new Map() }) {
+  const index = new Map([...texts].map(([id, text]) => [id, { text, lower: text.toLowerCase() }]));
   const token = crypto.randomBytes(24).toString("hex");
   let state = { model, html: html(model, token) };
   const sessionOf = id => state.model.sessions.find(s => s.id === id);
@@ -111,6 +135,10 @@ function serve({ model, html, port = 4317, projectsDir, onRebuild }) {
       const s = sessionOf(m[1]);
       if (!s) return send(res, 404, { error: "unknown session" });
       return send(res, 200, { ...transcript(s.file), running: runs.has(s.id) });
+    }
+    if (url.pathname === "/api/search") {
+      const q = String(url.searchParams.get("q") || "").slice(0, 200);
+      return send(res, 200, { hits: searchText(index, sessionOf, q) });
     }
     if ((m = /^\/api\/session\/([\w-]+)\/subagent\/([\w-]+)$/.exec(url.pathname))) {
       const s = sessionOf(m[1]);
@@ -224,6 +252,7 @@ function serve({ model, html, port = 4317, projectsDir, onRebuild }) {
           if (parsed) {
             const cs = clientSession(parsed);
             state.model.sessions.unshift(cs);
+            index.set(cs.id, { text: parsed.searchText, lower: parsed.searchText.toLowerCase() });
             emit({ type: "session", session: cs });
           }
         }
@@ -251,7 +280,7 @@ function serve({ model, html, port = 4317, projectsDir, onRebuild }) {
     }
 
     if (url.pathname === "/api/rebuild" && onRebuild) {
-      const next = await onRebuild();
+      const next = await onRebuild(index);
       state = { model: next, html: html(next, token) };
       return send(res, 200, { ok: true, sessions: next.sessions.length });
     }

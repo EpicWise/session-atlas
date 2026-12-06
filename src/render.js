@@ -17,7 +17,7 @@ const esc = v => String(v ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<":
 
 function render(model, { css, archive, token = null }) {
   const client = fs.readFileSync(path.join(__dirname, "client.js"), "utf8");
-  const { fullGraph, ...data } = model;
+  const { fullGraph, texts, ...data } = model;
   const json = JSON.stringify(data).replace(/</g, "\\u003c");
   const k = model.kpis;
   const span = `${new Date(k.firstSeen).toLocaleDateString("en", { month: "short", day: "numeric" })} → ${new Date(k.lastSeen).toLocaleDateString("en", { month: "short", day: "numeric" })}`;
@@ -66,11 +66,15 @@ function render(model, { css, archive, token = null }) {
         </div>
       </div>
       <div class="flex flex-wrap items-center gap-2.5">
-        <label class="flex items-center gap-2 bg-white border border-line rounded-[10px] px-3 min-h-[44px] text-[13px] text-muted">
-          ${icon("search", "w-4 h-4")}
-          <span class="sr-only">Search ideas, sessions, files, tickets</span>
-          <input id="search" type="search" placeholder="Search ideas, files, tickets" class="bg-transparent outline-none w-56 text-ink placeholder:text-muted">
-        </label>
+        <div class="relative">
+          <label class="flex items-center gap-2 bg-white border border-line rounded-[10px] px-3 min-h-[44px] text-[13px] text-muted focus-within:border-ink">
+            ${icon("search", "w-4 h-4")}
+            <span class="sr-only">Search everything: ideas, sessions, conversations, files, tickets, decisions</span>
+            <input id="search" type="search" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="searchResults" placeholder="Search everything" class="bg-transparent outline-none w-64 text-ink placeholder:text-muted">
+            <kbd class="font-mono text-[10px] text-muted border border-line rounded px-1.5 py-0.5">/</kbd>
+          </label>
+          <div id="searchResults" role="listbox" class="hidden absolute right-0 top-[52px] z-40 w-[min(600px,92vw)] max-h-[72vh] overflow-y-auto card shadow-[0_16px_40px_rgba(35,33,30,0.18)] p-2 flex-col"></div>
+        </div>
         <div role="group" aria-label="View" class="flex bg-white border border-line rounded-[10px] p-[3px]">
           <a href="#overview" data-tab="overview" class="rounded-lg px-3.5 py-2 text-[13px] font-semibold">Overview</a>
           <a href="#graph" data-tab="graph" class="rounded-lg px-3.5 py-2 text-[13px] font-semibold">Idea graph</a>
@@ -124,7 +128,7 @@ function render(model, { css, archive, token = null }) {
               <h2 class="m-0 text-base font-semibold">Idea pipeline</h2>
               <span class="eyebrow">clusters from shared tickets, branches, files, PRs &amp; words</span>
             </div>
-            <div class="flex items-center gap-3"><a href="#graph" class="text-[13px] font-medium text-crail hover:text-crail-700">Open graph →</a>${helpButton("pipeline")}</div>
+            <div class="flex items-center gap-3"><a href="#graph" class="text-[13px] font-medium text-ink underline decoration-line-dash underline-offset-4 hover:decoration-ink">Open graph</a>${helpButton("pipeline")}</div>
           </div>
           <div id="pipeline" class="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3"></div>
         </section>
@@ -168,7 +172,7 @@ function render(model, { css, archive, token = null }) {
             <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-line-dash"></span>Branch</span>
             <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-line-soft border border-line-dash"></span>File</span>
             <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-crail-50 border border-line-dash"></span>PR</span>
-            <span class="flex items-center gap-1.5"><span class="w-4 border-t-2 border-dashed border-crail"></span>Spawned from</span>
+            <span class="flex items-center gap-1.5"><span class="w-4 border-t-2 border-dashed border-ink"></span>Spawned from</span>
           </div>
           ${helpButton("graph")}
           </div>
@@ -213,14 +217,14 @@ function render(model, { css, archive, token = null }) {
             </div>
             <div class="flex flex-wrap items-center gap-3 text-xs text-muted">
               <label class="flex items-center gap-1.5 min-h-[32px] cursor-pointer"><input id="showTools" type="checkbox" checked class="accent-crail"> Tool calls</label>
-              <span id="liveBadge" class="hidden chip bg-crail-50 text-crail-700"><span class="w-1.5 h-1.5 rounded-full bg-crail mr-1.5 animate-pulse"></span>Live</span>
+              <span id="liveBadge" class="hidden chip bg-line-soft text-ink-soft"><span class="w-1.5 h-1.5 rounded-full bg-ink mr-1.5 animate-pulse"></span>Live</span>
             </div>
           </div>
           <div id="transcript" class="flex flex-col gap-3"></div>
           <div id="chatStream" class="hidden flex-col gap-3"></div>
           <!-- Pinned to the bottom of the screen while reading, so continuing is always one step away. -->
           <form id="composer" class="hidden sticky bottom-0 z-10 -mx-5 -mb-[18px] mt-1 px-5 pt-3 pb-4 bg-white/95 backdrop-blur border-t border-line rounded-b-[14px] shadow-[0_-10px_28px_rgba(35,33,30,0.08)] flex-col gap-2">
-            <div id="branchNote" class="hidden items-center justify-between gap-3 rounded-[10px] bg-crail-100 border border-dashed border-crail px-3 py-2 text-xs text-ink-soft"></div>
+            <div id="branchNote" class="hidden items-center justify-between gap-3 rounded-[10px] bg-pampas-50 border border-dashed border-cloudy px-3 py-2 text-xs text-ink-soft"></div>
             <label for="chatInput" class="sr-only">Message to continue this session</label>
             <textarea id="chatInput" rows="2" placeholder="Continue this session… (⌘↵ to send)" class="w-full rounded-[10px] border border-line bg-white p-3 text-sm leading-relaxed text-ink placeholder:text-muted focus:outline-none focus:border-crail resize-y"></textarea>
             <div class="flex flex-wrap items-center gap-3">

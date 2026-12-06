@@ -233,6 +233,14 @@ function parseSession(file) {
     spawnedFromBackground: false,
   };
   const acc = newAcc();
+  // What was said, for full-text search (kept server-side, never in the page).
+  const spoken = [];
+  let spokenLen = 0;
+  const keep = t => {
+    if (spokenLen > 3e6) return;
+    spoken.push(t);
+    spokenLen += t.length;
+  };
 
   for (const r of records) {
     if (r.cwd && !s.cwd) s.cwd = r.cwd;
@@ -263,12 +271,14 @@ function parseSession(file) {
       }
       s.lastPrompt = prompt;
       s.lastSpeaker = "user";
+      keep(prompt);
       ticketsIn(prompt, s.tickets);
     }
     const said = assistantText(r);
     if (said) {
       s.lastAssistant = said;
       s.lastSpeaker = "assistant";
+      keep(said);
       ticketsIn(said, s.tickets);
     }
   }
@@ -316,6 +326,7 @@ function parseSession(file) {
     prs: [...s.prs.values()],
     models: [...s.models],
     spawnedFromBackground: s.spawnedFromBackground,
+    searchText: spoken.join("\n"),
     subagents,
     spawns: acc.spawns,
     ...totals(acc),

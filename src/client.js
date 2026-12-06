@@ -32,9 +32,17 @@
     ["cooling", "Cooling"],
   ];
 
-  function copyButton(text, label = "Copy resume", dark = true) {
-    const cls = dark ? "btn bg-ink text-white hover:bg-black" : "btn border border-line bg-white text-ink hover:bg-pampas-50";
-    return `<button type="button" class="${cls}" data-copy="${esc(text)}">${label}</button>`;
+  function copyButton(text, label = "Copy resume") {
+    return `<button type="button" class="btn border border-line bg-white text-ink hover:bg-pampas-50" data-copy="${esc(text)}">${label}</button>`;
+  }
+
+  // The one primary action for a session: open it with the message box ready.
+  // Without the server there is nothing to type into, so it copies the command.
+  function continueButton(s) {
+    const cls = "btn bg-crail text-white hover:bg-crail-700 px-4";
+    return window.ATLAS_TOKEN
+      ? `<button type="button" class="${cls}" data-continue="${s.id}">Continue</button>`
+      : `<button type="button" class="${cls}" data-copy="${esc(resumeCmd(s))}" title="Copies the resume command">Continue in terminal</button>`;
   }
 
   // "?" explanations: one open at a time; outside click or Escape closes.
@@ -232,13 +240,13 @@
           ${yTicks.map(t => `<line x1="${P.l}" y1="${sy(t)}" x2="${W - P.r}" y2="${sy(t)}" stroke="${C.line}" stroke-opacity="0.55"></line>`).join("")}
           ${inY(sy(FLOOR)) ? `<rect x="${P.l}" y="${sy(FLOOR) - 10}" width="${W - P.l - P.r}" height="20" fill="${C.pampas}" fill-opacity="0.7"></rect>` : ""}
           ${inX(mx) ? `<line x1="${mx}" y1="${P.t}" x2="${mx}" y2="${H - P.b}" stroke="#C9C4B8" stroke-dasharray="4 4"></line>` : ""}
-          ${inY(my) ? `<line x1="${P.l}" y1="${my}" x2="${W - P.r}" y2="${my}" stroke="${C.crail}" stroke-width="1.5" stroke-dasharray="6 4"></line>` : ""}
+          ${inY(my) ? `<line x1="${P.l}" y1="${my}" x2="${W - P.r}" y2="${my}" stroke="${C.ink}" stroke-width="1.25" stroke-dasharray="6 4"></line>` : ""}
         </g>
         ${zoomed ? "" : `${label(P.l + 10, P.t + 16, "SCALE THIS", "start", C.muted, 600)}
         ${label(W - P.r - 10, P.t + 16, "IMPORTANT — OPTIMIZE", "end", C.muted, 600)}
         ${inY(my + 18) ? label(W - P.r - 10, my + 18, "FIX, ROUTE CHEAPER, OR STOP", "end", "#9E4A2D", 700) : ""}
         ${inY(my + 18) ? label(P.l + 10, my + 34, "LOW PRIORITY", "start", C.muted, 600) : ""}`}
-        ${inY(my) ? `<rect x="${P.l + 8}" y="${my - 21}" width="${beW}" height="17" rx="3" fill="${C.crail}"></rect>${label(P.l + 16, my - 8.5, beLabel, "start", C.white, 600)}` : ""}
+        ${inY(my) ? `<rect x="${P.l + 8}" y="${my - 21}" width="${beW}" height="17" rx="3" fill="${C.ink}"></rect>${label(P.l + 16, my - 8.5, beLabel, "start", C.white, 600)}` : ""}
         ${inY(sy(FLOOR)) ? label(W - P.r - 8, sy(FLOOR) + 4, "NO OUTPUT", "end", C.muted) : ""}
         ${xTicks.map(t => label(sx(t), H - 14, money(t), "middle")).join("")}
         ${yTicks.map(t => label(P.l - 6, sy(t) + 4, times(t), "end")).join("")}
@@ -360,7 +368,7 @@
           ${stat("files", p.files)}${stat("commits", p.commits)}${stat("PRs merged", `${p.prsMerged}/${p.prs}`)}
         </div>
         ${p.routeCheaper ? `<div class="rounded-lg bg-crail-50 text-crail-700 text-[11px] leading-snug px-2.5 py-1.5"><b>Route cheaper?</b> ${Math.round(p.topTierShare * 100)}% of this spend ran on Opus/Fable-tier models for little output. A Sonnet or Haiku model may do this kind of work for less.</div>` : ""}
-        <div class="text-[11px] text-crail-700 font-medium">${p.kind === "idea" ? "Click to open this idea in the graph →" : "Click to read the conversation →"}</div>`;
+        <div class="text-[11px] text-muted">${p.kind === "idea" ? "Click to open this idea in the graph" : "Click to read the conversation"}</div>`;
       tip.classList.remove("hidden");
       tip.classList.add("flex");
       // Keep the card inside the chart: flip left/up near the edges.
@@ -467,9 +475,9 @@
           <div class="font-mono text-[11px] text-muted break-words">${esc([s.repo, branch, `${num(s.tokens)} tokens`, s.subagents ? `${s.subagents} subagents` : ""].filter(Boolean).join(" · "))}</div>
           <div class="text-xs text-ink-soft leading-relaxed">${esc(cut(plain(s.lastSpeaker === "user" ? "You: " + s.lastPrompt : s.lastAssistant || s.lastPrompt), 110))}</div>
           <div class="flex items-center gap-2 pt-1">
-            ${copyButton(resumeCmd(s))}
-            <a href="#session/${s.id}" class="btn border border-line bg-white text-ink hover:bg-pampas-50">Read</a>
-            ${s.cluster ? `<a href="#graph/${s.cluster}/${s.id}" class="ml-auto text-xs font-medium text-crail hover:text-crail-700">In graph →</a>` : ""}
+            ${continueButton(s)}
+            ${copyButton(resumeCmd(s), "Copy")}
+            ${s.cluster ? `<a href="#graph/${s.cluster}/${s.id}" class="ml-auto text-xs font-medium text-ink underline decoration-line-dash underline-offset-4 hover:decoration-ink">In graph</a>` : ""}
           </div>
         </article>`;
     });
@@ -586,7 +594,7 @@
       const s = sessions.get(id);
       if (s.spawnedFrom && pos.has(s.spawnedFrom)) {
         const q = pos.get(s.spawnedFrom);
-        lines.push(`<line x1="${q.x}" y1="${q.y}" x2="${p.x}" y2="${p.y}" stroke="${C.crail}" stroke-width="1.5" stroke-dasharray="5 4"></line>`);
+        lines.push(`<line x1="${q.x}" y1="${q.y}" x2="${p.x}" y2="${p.y}" stroke="${C.ink}" stroke-opacity="0.7" stroke-width="1.5" stroke-dasharray="5 4"></line>`);
       }
     });
     const entKey = e => `${e.kind}:${e.label}`;
@@ -663,7 +671,7 @@
 
   function inspector(s, c) {
     const branch = s.branches.map(b => `<span class="tag bg-line-soft">${esc(b)}</span>`).join("");
-    const tickets = s.tickets.map(t => `<span class="tag bg-crail-50 text-crail-700">${esc(t)}</span>`).join("");
+    const tickets = s.tickets.map(t => `<span class="tag bg-white border border-line text-ink-soft">${esc(t)}</span>`).join("");
     const why = s.why.length
       ? s.why.map(w => `<li>${w.kind === "spawn" ? "Spawned from another session in this idea" : `Shares ${esc(w.kind)} <span class="font-mono text-xs">${esc(cut(w.label, 40))}</span> with ${w.with} other session${w.with > 1 ? "s" : ""}`}</li>`).join("")
       : `<li>Not clustered with other sessions.</li>`;
@@ -682,7 +690,7 @@
         <span class="text-[13px] font-semibold">Where it started</span>
         <p class="m-0 text-xs text-ink-soft leading-relaxed">${esc(cut(s.firstPrompt, 220))}</p>
       </div>
-      <div class="mt-auto flex flex-wrap gap-2 pt-2"><a href="#session/${s.id}" class="btn bg-crail text-white hover:bg-crail-700">Read transcript</a>${copyButton(resumeCmd(s))}</div>`;
+      <div class="mt-auto flex flex-wrap gap-2 pt-2">${continueButton(s)}<a href="#session/${s.id}" class="btn border border-line bg-white text-ink hover:bg-pampas-50">Read</a>${copyButton(resumeCmd(s), "Copy")}</div>`;
   }
 
   function timeline(c) {
@@ -734,7 +742,7 @@
         .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
         .replace(/^#{1,6}\s+(.+)$\n?/gm, '<strong class="block text-[15px] mt-1">$1</strong>')
         .replace(/^\s*[-*]\s+(.+)$\n?/gm, '<span class="block pl-4 -indent-3">• $1</span>')
-        .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener" class="text-crail underline">$1</a>');
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener" class="text-ink underline underline-offset-2">$1</a>');
       out += `<div class="whitespace-pre-wrap break-words">${text.trim()}</div>`;
       if (i + 2 < parts.length) out += `<pre class="font-mono text-[12px] leading-relaxed bg-ink text-pampas rounded-lg p-3 overflow-x-auto my-1"><code>${esc(parts[i + 2])}</code></pre>`;
     }
@@ -769,10 +777,10 @@
   function item(it, sid) {
     const t = `<span class="font-mono text-[10px] text-muted">${when(it.ts)}</span>`;
     if (it.kind === "user")
-      return `<div class="flex justify-end"><div class="max-w-[85%] bg-crail-50 border border-[#EBCFC2] rounded-[14px] rounded-br-md px-4 py-3 flex flex-col gap-1.5">
-        <div class="flex items-center justify-between gap-3"><span class="text-[11px] font-semibold text-crail-700">You</span>${t}</div>
+      return `<div class="flex justify-end"><div class="max-w-[85%] bg-pampas border border-line rounded-[14px] rounded-br-md px-4 py-3 flex flex-col gap-1.5">
+        <div class="flex items-center justify-between gap-3"><span class="text-[11px] font-semibold text-ink">You</span>${t}</div>
         <div class="text-sm leading-relaxed text-ink">${md(it.text)}</div>
-        ${it.forkAt && window.ATLAS_TOKEN && !open.agent ? `<button type="button" data-branch="${esc(it.uuid)}" class="self-end text-[11px] font-medium text-crail-700 hover:text-crail underline-offset-2 hover:underline">Branch from here</button>` : ""}</div></div>`;
+        ${it.forkAt && window.ATLAS_TOKEN && !open.agent ? `<button type="button" data-branch="${esc(it.uuid)}" class="self-end btn min-h-[32px] border border-line bg-white text-ink-soft hover:text-ink hover:border-ink">Branch from here</button>` : ""}</div></div>`;
     if (it.kind === "assistant")
       return `<div class="flex"><div class="max-w-[92%] bg-white border border-line rounded-[14px] rounded-bl-md px-4 py-3 flex flex-col gap-1.5">
         <div class="flex items-center justify-between gap-3"><span class="text-[11px] font-semibold text-ink">Claude${it.model ? ` <span class="font-mono font-normal text-muted">${esc(it.model)}</span>` : ""}</span>${t}</div>
@@ -780,10 +788,10 @@
     if (it.kind === "notice") return `<div class="text-center font-mono text-[11px] text-muted px-6">${esc(it.text)}</div>`;
     if (it.kind === "tool") {
       if (it.subagent)
-        return `<a href="#session/${sid}/${it.subagent.id}" class="flex items-center gap-3 border border-dashed border-crail rounded-[12px] px-4 py-3 bg-crail-100 hover:bg-crail-50">
-          <span class="w-8 h-8 rounded-full bg-crail text-white flex items-center justify-center text-xs font-bold shrink-0">AG</span>
+        return `<a href="#session/${sid}/${it.subagent.id}" class="flex items-center gap-3 border border-dashed border-cloudy rounded-[12px] px-4 py-3 bg-pampas-50 hover:border-ink">
+          <span class="w-8 h-8 rounded-full bg-ink text-white flex items-center justify-center text-xs font-bold shrink-0">AG</span>
           <span class="flex flex-col gap-0.5 min-w-0"><span class="text-[13px] font-semibold text-ink">Subagent · ${esc(it.subagent.type)}</span><span class="text-xs text-ink-soft truncate">${esc(it.subagent.description || it.summary)}</span></span>
-          <span class="ml-auto text-xs font-medium text-crail whitespace-nowrap">Open conversation →</span></a>`;
+          <span class="ml-auto text-xs font-medium text-ink underline underline-offset-4 whitespace-nowrap">Open conversation</span></a>`;
       return `<details data-open-key="${esc(it.id)}" ${expanded.has(it.id) ? "open" : ""} class="border-t border-line-soft first:border-t-0">
         <summary class="cursor-pointer list-none flex items-center gap-2 px-3 py-1.5 min-h-[34px] hover:bg-white">
           <span class="${toolStyle(it.name).chip} shrink-0">${esc(toolLabel(it.name))}</span>
@@ -838,6 +846,29 @@
     </details>`;
   }
 
+  // Words searched for, highlighted in the conversation opened from search.
+  let transcriptQuery = "";
+  function highlightTranscript() {
+    const toks = tokensOf(transcriptQuery);
+    if (!toks.length) return 0;
+    const re = new RegExp(`(${toks.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
+    const walker = document.createTreeWalker($("#transcript"), NodeFilter.SHOW_TEXT, {
+      acceptNode: n => (n.parentElement.closest("details:not([open]), mark, button") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    });
+    const nodes = [];
+    const has = new RegExp(re.source, "i"); // no /g: test() must not carry state between nodes
+    while (walker.nextNode() && nodes.length < 400) if (has.test(walker.currentNode.nodeValue)) nodes.push(walker.currentNode);
+    let count = 0;
+    for (const n of nodes) {
+      re.lastIndex = 0;
+      const span = document.createElement("span");
+      span.innerHTML = esc(n.nodeValue).replace(re, m => (count++, `<mark class="bg-crail-50 text-ink rounded-sm px-0.5 ring-1 ring-crail/40">${m}</mark>`));
+      n.replaceWith(span);
+    }
+    $("#transcript mark")?.scrollIntoView({ block: "center" });
+    return count;
+  }
+
   function drawTranscript(keepBottom) {
     const box = $("#transcript");
     const atBottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
@@ -860,6 +891,10 @@
     }
     flush();
     box.innerHTML = html.join("") || `<p class="text-sm text-muted">This conversation has no messages.</p>`;
+    if (transcriptQuery && !keepBottom) {
+      const n = highlightTranscript();
+      $("#transcriptCount").textContent += n ? ` · ${n} matches for “${transcriptQuery}”` : ` · no matches for “${transcriptQuery}” in replies or prompts`;
+    }
     if (keepBottom && atBottom) window.scrollTo({ top: document.body.scrollHeight });
   }
 
@@ -888,7 +923,7 @@
       agentId ? `<a href="#session/${s.id}" class="hover:text-crail">${esc(cut(s.title, 40).toUpperCase())}</a>` : "",
     ].filter(Boolean).join("<span>/</span>");
     $("#sessionMeta").textContent = `${when(s.first)} → ${when(s.last)} · ${s.repo} · ${num(s.tokens)} tokens · ${s.subagents} subagents · ${s.commits} commits · ${s.prs.length} PRs`;
-    $("#sessionActions").innerHTML = (window.ATLAS_TOKEN ? `<button type="button" data-terminal="${s.id}" class="btn bg-crail text-white hover:bg-crail-700">Open in Terminal</button>` : "") + copyButton(resumeCmd(s)) + (s.cluster ? `<a href="#graph/${s.cluster}/${s.id}" class="btn border border-line bg-white text-ink hover:bg-pampas-50">In graph</a>` : "");
+    $("#sessionActions").innerHTML = (window.ATLAS_TOKEN ? `<button type="button" data-terminal="${s.id}" class="btn border border-line bg-white text-ink hover:bg-pampas-50">Open in Terminal</button>` : "") + copyButton(resumeCmd(s)) + (s.cluster ? `<a href="#graph/${s.cluster}/${s.id}" class="btn border border-line bg-white text-ink hover:bg-pampas-50">In graph</a>` : "");
     $("#transcriptHeading").textContent = agentId ? "Subagent conversation" : "Conversation";
 
     if (!window.ATLAS_TOKEN) {
@@ -904,9 +939,14 @@
       open = { session: sid, agent: agentId || null, data: agentId ? await api(`/api/session/${sid}/subagent/${agentId}`) : main };
       if (agentId) $("#sessionTitle").textContent = open.data.description || "Subagent conversation";
       drawTranscript(false);
+      transcriptQuery = ""; // highlight once, for the conversation opened from search
       $("#chatStream").innerHTML = "";
       $("#chatStream").classList.add("hidden");
       setComposer(open.data);
+      if (chat.focusNext) {
+        chat.focusNext = false;
+        $("#chatInput").focus({ preventScroll: true });
+      }
       follow(sid, agentId);
     } catch (err) {
       $("#transcript").innerHTML = `<p class="text-sm text-crail-700">Couldn't load this conversation (${esc(err.message)}). Is the server still running?</p>`;
@@ -937,7 +977,7 @@
   const apiPost = (path, body) =>
     fetch(path, { method: "POST", headers: { "x-atlas-token": window.ATLAS_TOKEN, "content-type": "application/json" }, body: JSON.stringify(body || {}) });
 
-  let chat = { running: false, branch: null };
+  let chat = { running: false, branch: null, focusNext: false };
 
   function setComposer(data) {
     const on = Boolean(window.ATLAS_TOKEN) && !open.agent;
@@ -960,7 +1000,7 @@
     if (!it) return;
     chat.branch = it.forkAt;
     const note = $("#branchNote");
-    note.innerHTML = `<span>Branching from your prompt of ${esc(when(it.ts))}. The copy keeps everything before it; edit the prompt and send.</span><button type="button" data-branch-cancel class="font-semibold text-crail-700 hover:text-crail">Cancel</button>`;
+    note.innerHTML = `<span>Branching from your prompt of ${esc(when(it.ts))}. The copy keeps everything before it; edit the prompt and send.</span><button type="button" data-branch-cancel class="font-semibold text-ink underline underline-offset-4">Cancel</button>`;
     note.classList.remove("hidden");
     note.classList.add("flex");
     $("#chatFork").checked = true;
@@ -1093,7 +1133,7 @@
     $("#chatSend").disabled = false;
     $("#chatStop").classList.add("hidden");
     if (forkedTo && open.session === sid) {
-      status(`Saved as a new session. <a href="#session/${forkedTo}" class="font-semibold text-crail hover:text-crail-700">Open the copy →</a>`);
+      status(`Saved as a new session. <a href="#session/${forkedTo}" class="font-semibold text-ink underline underline-offset-4">Open the copy</a>`);
     } else if (open.session === sid && !open.agent) {
       open.data = await api(`/api/session/${sid}`);
       drawTranscript(true);
@@ -1115,6 +1155,13 @@
     }
   });
   $("#chatStop").addEventListener("click", () => apiPost(`/api/session/${open.session}/stop`));
+
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-continue]");
+    if (!b) return;
+    chat.focusNext = true;
+    go(`#session/${b.dataset.continue}`);
+  });
 
   document.addEventListener("click", async e => {
     const b = e.target.closest("[data-terminal]");
@@ -1195,10 +1242,139 @@
     graph(c);
     inspector(sessions.get(current.session), c);
   });
-  $("#search").addEventListener("input", e => {
-    current.filter = e.target.value.trim();
-    if (!location.hash.startsWith("#graph")) go("#graph");
-    else clusterList();
+  // --- search everything -------------------------------------------------------------
+  // Ideas, sessions, files, tickets and decisions are searched in the page; what
+  // was said in conversations is searched by the server (it never ships here).
+  const searchBox = $("#search");
+  const results = $("#searchResults");
+  let searchSeq = 0;
+  let searchActive = -1;
+  let searchTimer = null;
+
+  const tokensOf = q => q.toLowerCase().split(/\s+/).filter(t => t.length > 1);
+  const hasAll = (hay, toks) => toks.every(t => hay.includes(t));
+  function mark(text, toks) {
+    let out = esc(text);
+    for (const t of toks) out = out.replace(new RegExp(`(${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi"), '<mark class="bg-crail-50 text-ink rounded-sm px-0.5">$1</mark>');
+    return out;
+  }
+
+  function localSearch(q) {
+    const toks = tokensOf(q);
+    const ideas = A.clusters
+      .filter(c => hasAll([c.name, ...c.tickets, ...c.repos, ...c.shared.map(e => e.label)].join(" ").toLowerCase(), toks))
+      .slice(0, 5)
+      .map(c => ({ href: `#graph/${c.id}`, title: c.name, sub: `${c.sessions.length} sessions · ${c.tickets.slice(0, 3).join(" · ") || c.repos[0]}` }));
+    const sessionsHit = A.sessions
+      .map(s => {
+        const meta = [s.title, s.repo, ...s.branches, ...s.tickets, ...s.files, s.firstPrompt].join(" ").toLowerCase();
+        return hasAll(meta, toks) ? s : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => String(b.last).localeCompare(String(a.last)))
+      .slice(0, 6)
+      .map(s => {
+        const file = s.files.find(f => toks.some(t => f.toLowerCase().includes(t)));
+        return { href: `#session/${s.id}`, title: s.title, sub: `${s.repo} · ${day(s.last)}${file ? ` · ${file.split(":").pop()}` : ""}` };
+      });
+    const decisionsHit = A.decisions
+      .filter(d => hasAll(`${d.decision} ${d.why}`.toLowerCase(), toks))
+      .slice(-4)
+      .reverse()
+      .map(d => ({ href: "#overview", title: d.decision, sub: `${d.open ? "Open" : d.result || "Recorded"} · ${d.file.split("/").pop()} · row ${d.row}` }));
+    return { toks, ideas, sessionsHit, decisionsHit };
+  }
+
+  function drawResults(q, local, convo, convoState) {
+    const group = (name, rows, note = "") =>
+      rows.length || note
+        ? `<div class="px-2 pt-2 pb-1 flex items-center justify-between"><span class="eyebrow">${name}</span><span class="font-mono text-[10px] text-muted">${note || rows.length}</span></div>` +
+          rows.map(r => `<a href="${r.href}" data-q="${esc(q)}" role="option" class="search-row flex flex-col gap-0.5 rounded-lg px-2.5 py-2 min-h-[44px] hover:bg-pampas-50 aria-selected:bg-pampas"><span class="text-[13px] font-semibold text-ink leading-snug">${mark(cut(r.title, 110), local.toks)}</span><span class="text-xs text-muted leading-snug">${r.snippet ? mark(r.snippet, local.toks) : esc(r.sub)}</span></a>`).join("")
+        : "";
+    const convoNote = convoState === "loading" ? "searching…" : convoState === "static" ? "needs serve" : "";
+    const html =
+      group("Ideas", local.ideas) +
+      group("Sessions", local.sessionsHit) +
+      group("In conversations", convo, convoNote) +
+      group("Decisions", local.decisionsHit);
+    results.innerHTML = html || `<p class="m-0 px-3 py-4 text-sm text-muted">Nothing matches “${esc(q)}”.</p>`;
+    if (convoState === "static") results.insertAdjacentHTML("beforeend", `<p class="m-0 px-3 pb-2 text-[11px] text-muted">Searching what was said in conversations needs the local server: <code class="font-mono">node bin/atlas.js serve</code>.</p>`);
+    searchActive = -1;
+  }
+
+  async function runSearch() {
+    const q = searchBox.value.trim();
+    const seq = ++searchSeq;
+    if (q.length < 2) return closeSearch(false);
+    openSearch();
+    const local = localSearch(q);
+    if (!window.ATLAS_TOKEN) return drawResults(q, local, [], "static");
+    drawResults(q, local, [], "loading");
+    try {
+      const { hits } = await api(`/api/search?q=${encodeURIComponent(q)}`);
+      if (seq !== searchSeq) return; // a newer query is on its way
+      const convo = hits
+        .filter(h => sessions.has(h.id))
+        .slice(0, 8)
+        .map(h => ({ href: `#session/${h.id}`, title: sessions.get(h.id).title, snippet: h.snippet, sub: "" }));
+      drawResults(q, local, convo, "");
+    } catch {
+      if (seq === searchSeq) drawResults(q, local, [], "");
+    }
+  }
+
+  function openSearch() {
+    results.classList.remove("hidden");
+    results.classList.add("flex");
+    searchBox.setAttribute("aria-expanded", "true");
+  }
+  function closeSearch(blur) {
+    results.classList.add("hidden");
+    results.classList.remove("flex");
+    searchBox.setAttribute("aria-expanded", "false");
+    if (blur) searchBox.blur();
+  }
+  function moveActive(step) {
+    const rows = [...results.querySelectorAll(".search-row")];
+    if (!rows.length) return;
+    searchActive = (searchActive + step + rows.length) % rows.length;
+    rows.forEach((r, i) => r.setAttribute("aria-selected", String(i === searchActive)));
+    rows[searchActive].scrollIntoView({ block: "nearest" });
+  }
+
+  searchBox.addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(runSearch, 160);
+  });
+  searchBox.addEventListener("focus", () => searchBox.value.trim().length >= 2 && runSearch());
+  searchBox.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown") (e.preventDefault(), moveActive(1));
+    else if (e.key === "ArrowUp") (e.preventDefault(), moveActive(-1));
+    else if (e.key === "Escape") closeSearch(true);
+    else if (e.key === "Enter") {
+      e.preventDefault();
+      const rows = [...results.querySelectorAll(".search-row")];
+      (rows[Math.max(0, searchActive)] || null)?.click();
+    }
+  });
+  results.addEventListener("click", e => {
+    const row = e.target.closest(".search-row");
+    if (!row) return;
+    // Opening a conversation from search highlights the words in it.
+    transcriptQuery = row.getAttribute("href").startsWith("#session/") ? row.dataset.q : "";
+    closeSearch(true);
+  });
+  document.addEventListener("click", e => {
+    if (!e.target.closest("#searchResults") && e.target !== searchBox) closeSearch(false);
+  });
+  // "/" or ⌘K jumps to search from anywhere, like most apps.
+  document.addEventListener("keydown", e => {
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
+    if ((e.key === "/" && !typing) || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k")) {
+      e.preventDefault();
+      searchBox.focus();
+      searchBox.select();
+    }
   });
 
   // Charts are drawn at their container's width: redraw when it changes.
