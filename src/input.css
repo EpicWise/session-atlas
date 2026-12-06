@@ -13,3 +13,21 @@
 /* Yield chart: fade the other bubbles while one is hovered. */
 .q-hover [data-dots] > g { opacity: 0.25; transition: opacity 120ms; }
 .q-hover [data-dots] > g.q-on { opacity: 1; }
+
+/* Reply in progress, in the style of Claude's own apps: a soft shimmer over the
+   status text and a gently pulsing spark. Both stop for reduced motion. */
+@keyframes atlas-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@keyframes atlas-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.85); } }
+.atlas-shimmer {
+  background: linear-gradient(90deg, #6E6A60 0%, #6E6A60 40%, #23211E 50%, #6E6A60 60%, #6E6A60 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: atlas-shimmer 2.2s linear infinite;
+}
+.atlas-pulse { animation: atlas-pulse 1.4s ease-in-out infinite; transform-origin: center; }
+@media (prefers-reduced-motion: reduce) {
+  .atlas-shimmer { animation: none; color: #4A4740; background: none; }
+  .atlas-pulse { animation: none; }
+}

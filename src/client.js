@@ -1195,97 +1195,79 @@
     await apiPost(`/api/permission/${card.dataset.perm}`, { answer: b.dataset.answer });
   });
 
-  // Progress while a message runs: a label for the current step, a five-step
-  // track and a running timer, so the wait before the first word isn't silent.
-  const STEPS = ["Sending", "Starting", "Thinking", "Working", "Writing"];
-  const progress = {
-    t0: 0,
-    timer: null,
-    step: 0,
-    start() {
-      clearTimeout(this.hideTimer);
-      this.t0 = performance.now();
-      const el = $("#chatProgress");
-      el.classList.remove("hidden");
-      el.classList.add("flex");
-      $("#progSpin").classList.remove("hidden");
-      clearInterval(this.timer);
-      this.timer = setInterval(() => ($("#progTime").textContent = `${((performance.now() - this.t0) / 1000).toFixed(1)}s`), 100);
-      this.set(0, "Sending your message…");
-    },
-    set(step, label, tone = "text-ink") {
-      this.step = Math.max(0, step);
-      const lab = $("#progLabel");
-      lab.textContent = label;
-      lab.className = `text-[13px] font-semibold truncate ${tone}`;
-      $("#progSteps").innerHTML = STEPS.map((name, i) => {
-        const state = i < this.step ? "done" : i === this.step ? "now" : "todo";
-        const bar = state === "todo" ? "bg-line" : state === "now" ? "bg-ink animate-pulse" : "bg-ink";
-        return `<li class="flex flex-col gap-1"><span class="h-1 rounded-full ${bar}"></span><span class="text-[10px] font-mono ${state === "todo" ? "text-cloudy" : "text-ink-soft"}">${name}</span></li>`;
-      }).join("");
-    },
-    elapsed() {
-      return ((performance.now() - this.t0) / 1000).toFixed(1);
-    },
-    finish(label, tone = "text-ink") {
-      clearInterval(this.timer);
-      $("#progSpin").classList.add("hidden");
-      $("#progTime").textContent = `${this.elapsed()}s`;
-      this.set(tone === "text-ink" ? STEPS.length : this.step, label, tone);
-      this.hideTimer = setTimeout(() => {
-        $("#chatProgress").classList.add("hidden");
-        $("#chatProgress").classList.remove("flex");
-      }, 8000);
-    },
-  };
+  // A reply in progress looks like Claude's own apps: the turn appears at once
+  // with a quiet animated status ("Thinking… 4s"), thinking collapses to
+  // "Thought for Ns", tool calls show inline with a spinner then a check, the
+  // text streams in, and Send becomes Stop.
+  const SPARK = `<svg class="w-3.5 h-3.5 text-crail atlas-pulse shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8z"/></svg>`;
+  const SPIN = `<svg class="w-3.5 h-3.5 animate-spin text-muted shrink-0" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity="0.25" stroke-width="3"/><path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>`;
+  const CHECK = `<svg class="w-3.5 h-3.5 text-muted shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>`;
+  const CROSS = `<svg class="w-3.5 h-3.5 text-crail-700 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
+  const secs = ms => (ms < 10000 ? (ms / 1000).toFixed(1) : Math.round(ms / 1000)) + "s";
+
+  function setSendMode(running) {
+    const b = $("#chatSend");
+    b.dataset.mode = running ? "stop" : "send";
+    b.type = running ? "button" : "submit";
+    b.setAttribute("aria-label", running ? "Stop (Esc)" : "Send");
+    b.className = running ? "btn bg-ink text-white hover:bg-black px-4" : "btn bg-crail text-white hover:bg-crail-700 disabled:opacity-50 px-4";
+    b.innerHTML = running ? `<svg class="w-3 h-3 mr-2" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>Stop` : "Send";
+  }
+  const stopRun = () => chat.running && apiPost(`/api/session/${open.session}/stop`);
 
   async function sendChat() {
     const message = $("#chatInput").value.trim();
     if (!message || chat.running) return;
     const sid = open.session;
     chat.running = true;
-    $("#chatSend").disabled = true;
-    $("#chatStop").classList.remove("hidden");
+    setSendMode(true);
     const stream = $("#chatStream");
     stream.classList.remove("hidden");
     stream.classList.add("flex");
     stream.innerHTML = item({ kind: "user", text: message, ts: new Date().toISOString() }, sid);
     $("#chatInput").value = "";
-    progress.start();
-    let currentTool = null;
 
-    // The live bubble being typed, and the tool row under it.
-    let bubble = null;
+    // One Claude turn: header, a body that fills in order, and a live status line.
+    const turn = document.createElement("div");
+    turn.className = "flex";
+    turn.innerHTML = `<div class="w-full max-w-[92%] bg-white border border-line rounded-[14px] rounded-bl-md px-4 py-3 flex flex-col gap-2">
+      <span class="text-[11px] font-semibold text-ink">Claude <span data-model class="font-mono font-normal text-muted"></span></span>
+      <div data-body class="flex flex-col gap-2"></div>
+      <div data-status role="status" aria-live="polite" class="flex items-center gap-2 text-[13px]">${SPARK}<span data-label class="atlas-shimmer font-medium">Starting…</span><span data-time class="font-mono text-[11px] text-muted tabular-nums"></span><span class="font-mono text-[11px] text-cloudy">· esc to stop</span></div>
+    </div>`;
+    stream.appendChild(turn);
+    const body = turn.querySelector("[data-body]");
+    const statusEl = turn.querySelector("[data-status]");
+    const t0 = performance.now();
+    let label = "Starting…";
+    let extra = ""; // e.g. "~1.2k tokens"
+    let phaseStart = t0;
+    const setStatus = (text, more = "") => {
+      label = text;
+      extra = more;
+      phaseStart = performance.now();
+      turn.querySelector("[data-label]").textContent = text;
+    };
+    const tick = setInterval(() => {
+      const el = turn.querySelector("[data-time]");
+      if (el) el.textContent = [secs(performance.now() - t0), extra].filter(Boolean).join(" · ");
+    }, 200);
+
+    let thinkingSince = null;
+    const endThinking = () => {
+      if (thinkingSince == null) return;
+      body.insertAdjacentHTML("beforeend", `<div class="text-xs text-muted" title="Claude's reasoning isn't kept in transcripts">Thought for ${secs(performance.now() - thinkingSince)}</div>`);
+      thinkingSince = null;
+    };
+    let textEl = null;
     let text = "";
-    let tools = null;
-    const newBubble = () => {
-      text = "";
-      tools = null;
-      bubble = document.createElement("div");
-      bubble.className = "flex";
-      bubble.innerHTML = `<div class="max-w-[92%] bg-white border border-line rounded-[14px] rounded-bl-md px-4 py-3 flex flex-col gap-1.5"><span class="text-[11px] font-semibold text-ink">Claude <span class="font-mono font-normal text-muted">typing…</span></span><div data-text class="text-sm leading-relaxed text-ink"></div></div>`;
-      stream.appendChild(bubble);
-    };
-    const toolRow = () => {
-      if (!tools) {
-        tools = document.createElement("div");
-        tools.className = "flex flex-wrap items-center gap-1.5 rounded-[10px] border border-line-soft bg-pampas-50 px-3 py-2";
-        stream.appendChild(tools);
-      }
-      return tools;
-    };
-    const status = (html, tone = "text-muted") => {
-      const p = document.createElement("p");
-      p.className = `m-0 text-xs ${tone}`;
-      p.innerHTML = html;
-      stream.appendChild(p);
-    };
+    const tools = new Map(); // id -> { row, label, started }
 
     let forkedTo = null;
+    let summary = null;
     try {
       const res = await apiPost(`/api/session/${sid}/chat`, { message, fork: $("#chatFork").checked, at: chat.branch });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.status);
-      progress.set(1, "Starting Claude Code: loading your settings, tools and this session…");
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
@@ -1301,103 +1283,120 @@
           const ev = JSON.parse(line);
           switch (ev.type) {
             case "start":
-              if (ev.fork) progress.set(1, ev.at ? "Starting Claude Code in a copy, from your earlier message…" : "Starting Claude Code in a copy of this session…");
+              if (ev.fork) body.insertAdjacentHTML("beforeend", `<div class="text-xs text-muted">${ev.at ? "Continuing in a copy, from your earlier message." : "Continuing in a copy of this session."}</div>`);
               break;
             case "init":
-              progress.set(2, `Thinking · ${ev.model}`);
+              turn.querySelector("[data-model]").textContent = ev.model || "";
+              setStatus("Thinking…");
+              thinkingSince = performance.now();
               break;
             case "status":
-              if (ev.status === "compacting") progress.set(2, "Compacting the conversation so it fits…");
-              else if (ev.status === "compacted") progress.set(2, "Compacted. Thinking…");
-              else if (ev.status === "requesting" && progress.step <= 2) progress.set(2, "Thinking…");
+              if (ev.status === "compacting") setStatus("Compacting the conversation…");
+              else if (ev.status === "compacted") setStatus("Thinking…");
               break;
             case "thinking":
-              progress.set(2, ev.tokens ? `Thinking · ~${num(ev.tokens)} tokens so far` : "Thinking…");
-              break;
-            case "tool":
-              currentTool = `${toolLabel(ev.name)}${ev.summary ? `: ${cut(ev.summary, 48)}` : ""}`;
-              progress.set(3, `Running ${currentTool}`);
-              break;
-            case "tool_progress":
-              progress.set(3, `Running ${currentTool || toolLabel(ev.name)} · ${Math.round(ev.seconds)}s`);
-              break;
-            case "tool_result":
-              progress.set(2, ev.isError ? "A tool failed. Thinking about what to do…" : "Thinking…");
-              break;
-            case "subagent":
-              progress.set(3, `Subagent: ${cut(ev.description || "working", 60)}`);
+              if (thinkingSince == null) thinkingSince = performance.now();
+              setStatus("Thinking…", ev.tokens ? `~${num(ev.tokens)} tokens` : extra);
               break;
             case "retry":
-              progress.set(progress.step, `The API is busy. Retry ${ev.attempt} in ${Math.round(ev.delayMs / 1000)}s…`, "text-crail-700");
+              setStatus(`Retrying (attempt ${ev.attempt})…`, `in ${Math.round(ev.delayMs / 1000)}s`);
               break;
+            case "subagent":
+              endThinking();
+              body.insertAdjacentHTML("beforeend", `<div class="flex items-center gap-2 text-xs text-ink-soft">${SPIN}<span>Subagent: ${esc(cut(ev.description || "working", 80))}</span></div>`);
+              break;
+            case "tool": {
+              endThinking();
+              textEl = null;
+              const name = `${toolLabel(ev.name)}${ev.summary ? ` ${cut(ev.summary, 70)}` : ""}`;
+              const row = document.createElement("div");
+              row.className = "flex items-center gap-2 text-xs text-ink-soft min-w-0";
+              row.innerHTML = `${SPIN}<span class="truncate">Running <span class="font-mono">${esc(name)}</span></span><span data-t class="font-mono text-muted"></span>`;
+              body.appendChild(row);
+              tools.set(ev.id, { row, name, started: performance.now() });
+              setStatus("Working…");
+              break;
+            }
+            case "tool_progress":
+              for (const t of tools.values()) if (!t.done) t.row.querySelector("[data-t]").textContent = `${Math.round(ev.seconds)}s`;
+              break;
+            case "tool_result": {
+              const t = tools.get(ev.id);
+              if (t) {
+                t.done = true;
+                t.row.innerHTML = `${ev.isError ? CROSS : CHECK}<span class="truncate ${ev.isError ? "text-crail-700" : "text-muted"}">${ev.isError ? "Failed" : "Ran"} <span class="font-mono">${esc(t.name)}</span></span><span class="font-mono text-muted">${secs(performance.now() - t.started)}</span>`;
+              }
+              setStatus("Thinking…");
+              thinkingSince = performance.now();
+              break;
+            }
             case "permission":
-              progress.set(3, "Waiting for your approval below", "text-crail-700");
+              endThinking();
+              textEl = null;
+              body.insertAdjacentHTML("beforeend", permissionCard(ev));
+              setStatus("Waiting for your approval…");
               break;
-            case "permission_done":
-              progress.set(3, ev.answer === "deny" ? "Denied. Claude is adjusting…" : "Approved. Continuing…");
+            case "permission_done": {
+              const card = stream.querySelector(`[data-perm="${CSS.escape(ev.id)}"]`);
+              if (card) card.outerHTML = `<div class="text-xs ${ev.answer === "deny" ? "text-crail-700" : "text-muted"}">${ev.answer === "deny" ? "You denied this." : ev.answer === "always" ? "Allowed for this session." : "Allowed once."}</div>`;
+              setStatus(ev.answer === "deny" ? "Adjusting…" : "Working…");
               break;
+            }
             case "text_start":
             case "delta":
-              if (progress.step !== 4) progress.set(4, "Writing the reply…");
+              endThinking();
+              if (!textEl || ev.type === "text_start") {
+                if (!textEl || text) {
+                  textEl = document.createElement("div");
+                  textEl.className = "text-sm leading-relaxed text-ink";
+                  body.appendChild(textEl);
+                  text = "";
+                }
+              }
+              if (ev.type === "delta") {
+                text += ev.text;
+                textEl.innerHTML = md(text);
+              }
+              setStatus("Writing…");
+              break;
+            case "session":
+              sessions.set(ev.session.id, ev.session);
+              forkedTo = ev.session.id;
               break;
             case "result":
-              progress.finish(
-                ev.ok ? `Done in ${progress.elapsed()}s${ev.costUsd != null ? ` · $${ev.costUsd.toFixed(2)}` : ""}` : `Stopped: ${cut(ev.error || "error", 80)}`,
-                ev.ok ? "text-ink" : "text-crail-700"
-              );
+              summary = ev.ok
+                ? `${secs(performance.now() - t0)}${ev.costUsd != null ? ` · $${ev.costUsd.toFixed(2)}` : ""}`
+                : `Stopped: ${esc(cut(ev.error || "error", 120))}`;
+              if (!ev.ok) body.insertAdjacentHTML("beforeend", `<div class="text-xs text-crail-700">${summary}</div>`);
               break;
             case "error":
-              progress.finish(ev.error === "Stopped." ? "Stopped" : `Stopped: ${cut(ev.error, 80)}`, "text-crail-700");
+              summary = ev.error === "Stopped." ? "Stopped." : `Stopped: ${esc(cut(ev.error, 120))}`;
+              body.insertAdjacentHTML("beforeend", `<div class="text-xs text-crail-700">${summary}</div>`);
               break;
-          }
-          if (ev.type === "start") {
-            // shown in the progress line
-          } else if (ev.type === "text_start" || (ev.type === "delta" && !bubble)) {
-            if (!bubble || text) newBubble();
-            if (ev.type === "delta") text += ev.text;
-          } else if (ev.type === "delta") text += ev.text;
-          else if (ev.type === "tool") {
-            const row = toolRow();
-            row.insertAdjacentHTML("beforeend", `<span data-tool="${esc(ev.id)}" class="${toolStyle(ev.name).chip}" title="${esc(ev.summary)}">${esc(toolLabel(ev.name))}</span>`);
-            bubble = null;
-          } else if (ev.type === "tool_result" && ev.isError) {
-            stream.querySelector(`[data-tool="${CSS.escape(ev.id)}"]`)?.classList.add("ring-2", "ring-crail");
-          } else if (ev.type === "permission") {
-            stream.insertAdjacentHTML("beforeend", permissionCard(ev));
-            bubble = null;
-            tools = null;
-          } else if (ev.type === "permission_done") {
-            const card = stream.querySelector(`[data-perm="${CSS.escape(ev.id)}"]`);
-            if (card) card.outerHTML = `<p class="m-0 text-xs ${ev.answer === "deny" ? "text-crail-700" : "text-muted"}">${ev.answer === "deny" ? "Denied" : ev.answer === "always" ? "Allowed for this session" : "Allowed once"}.</p>`;
-          } else if (ev.type === "session") {
-            sessions.set(ev.session.id, ev.session);
-            forkedTo = ev.session.id;
-          } else if (ev.type === "result") {
-            status(ev.ok ? `Done${ev.costUsd != null ? ` · $${ev.costUsd.toFixed(3)}` : ""}.` : `Stopped with an error: ${esc(ev.error)}`, ev.ok ? "text-muted" : "text-crail-700");
-          } else if (ev.type === "error") status(esc(ev.error), "text-crail-700");
-          if (bubble && (ev.type === "delta" || ev.type === "text_start")) {
-            bubble.querySelector("[data-text]").innerHTML = md(text);
-            bubble.querySelector(".font-mono").textContent = "";
           }
           if (window.innerHeight + window.scrollY >= document.body.scrollHeight - 160) window.scrollTo({ top: document.body.scrollHeight });
         }
       }
     } catch (err) {
-      status(`Couldn't send: ${esc(err.message)}`, "text-crail-700");
-      progress.finish(`Couldn't send: ${err.message}`, "text-crail-700");
+      summary = `Couldn't send: ${esc(err.message)}`;
+      body.insertAdjacentHTML("beforeend", `<div class="text-xs text-crail-700">${summary}</div>`);
     }
-    if (progress.step < STEPS.length && $("#progSpin") && !$("#progSpin").classList.contains("hidden")) progress.finish("Finished");
+    clearInterval(tick);
+    endThinking();
+    // The live status line becomes a quiet footer.
+    statusEl.outerHTML = `<div class="font-mono text-[11px] text-muted">${summary || secs(performance.now() - t0)}</div>`;
     chat.running = false;
-    $("#chatSend").disabled = false;
-    $("#chatStop").classList.add("hidden");
+    setSendMode(false);
     if (forkedTo && open.session === sid) {
-      status(`Saved as a new session. <a href="#session/${forkedTo}" class="font-semibold text-ink underline underline-offset-4">Open the copy</a>`);
+      body.insertAdjacentHTML("beforeend", `<div class="text-xs text-ink-soft">Saved as a new session. <a href="#session/${forkedTo}" class="font-semibold text-ink underline underline-offset-4">Open the copy</a></div>`);
     } else if (open.session === sid && !open.agent) {
+      // The transcript now holds this turn; show it from there.
       open.data = await api(`/api/session/${sid}`);
       drawTranscript(true);
       stream.innerHTML = "";
       stream.classList.add("hidden");
       stream.classList.remove("flex");
+      if (summary) $("#transcript").insertAdjacentHTML("beforeend", `<div class="font-mono text-[11px] text-muted pl-1">Last reply: ${summary}</div>`);
       setComposer(open.data);
     }
   }
@@ -1406,13 +1405,22 @@
     e.preventDefault();
     sendChat();
   });
+  $("#chatSend").addEventListener("click", e => {
+    if ($("#chatSend").dataset.mode === "stop") {
+      e.preventDefault();
+      stopRun();
+    }
+  });
   $("#chatInput").addEventListener("keydown", e => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
       sendChat();
     }
   });
-  $("#chatStop").addEventListener("click", () => apiPost(`/api/session/${open.session}/stop`));
+  // Esc stops a running reply, as in Claude Code.
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && chat.running && !document.querySelector("#searchResults:not(.hidden)")) stopRun();
+  });
 
   document.addEventListener("click", e => {
     const b = e.target.closest("[data-continue]");

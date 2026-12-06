@@ -245,15 +245,6 @@ function render(model, { css, archive, token = null, version = null }) {
           <div id="chatStream" class="hidden flex-col gap-3"></div>
           <!-- Pinned to the bottom of the screen while reading, so continuing is always one step away. -->
           <form id="composer" class="hidden sticky bottom-0 z-10 -mx-5 -mb-[18px] mt-1 px-5 pt-3 pb-4 bg-white/95 backdrop-blur border-t border-line rounded-b-[14px] shadow-[0_-10px_28px_rgba(35,33,30,0.08)] flex-col gap-2">
-            <!-- What Claude Code is doing right now, while a message runs. -->
-            <div id="chatProgress" role="status" aria-live="polite" class="hidden flex-col gap-2 rounded-[10px] bg-pampas-50 border border-line px-3 py-2.5">
-              <div class="flex items-center gap-2.5 min-w-0">
-                <svg id="progSpin" class="w-4 h-4 shrink-0 text-ink animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity="0.2" stroke-width="3"/><path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
-                <span id="progLabel" class="text-[13px] font-semibold text-ink truncate"></span>
-                <span id="progTime" class="ml-auto font-mono text-[11px] text-muted tabular-nums"></span>
-              </div>
-              <ol id="progSteps" class="m-0 p-0 list-none grid grid-cols-5 gap-1.5" aria-hidden="true"></ol>
-            </div>
             <div id="branchNote" class="hidden items-center justify-between gap-3 rounded-[10px] bg-pampas-50 border border-dashed border-cloudy px-3 py-2 text-xs text-ink-soft"></div>
             <label for="chatInput" class="sr-only">Message to continue this session</label>
             <textarea id="chatInput" rows="2" placeholder="Continue this session… (⌘↵ to send)" class="w-full rounded-[10px] border border-line bg-white p-3 text-sm leading-relaxed text-ink placeholder:text-muted focus:outline-none focus:border-crail resize-y"></textarea>
@@ -261,8 +252,7 @@ function render(model, { css, archive, token = null, version = null }) {
               <label class="flex items-center gap-1.5 text-xs text-ink-soft min-h-[32px] cursor-pointer"><input id="chatFork" type="checkbox" class="accent-crail"> Send to a copy (fork)</label>
               <span id="chatHint" class="text-xs text-muted"></span>
               <div class="ml-auto flex gap-2">
-                <button type="button" id="chatStop" class="hidden btn border border-line bg-white text-ink hover:bg-pampas-50">Stop</button>
-                <button type="submit" id="chatSend" class="btn bg-crail text-white hover:bg-crail-700 disabled:opacity-50">Send</button>
+                <button type="submit" id="chatSend" data-mode="send" class="btn bg-crail text-white hover:bg-crail-700 disabled:opacity-50 px-4">Send</button>
               </div>
             </div>
           </form>
