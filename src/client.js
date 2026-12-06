@@ -89,50 +89,276 @@
     ].join("");
   }
 
+  // Zoom state for the effort chart, in log10 units; null = everything.
+  let qView = null;
+
+  function niceTicks(lo, hi, offset = 0) {
+    // Values at 1, 2, 5 × 10^n that fall inside [lo, hi] (log10 space).
+    const out = [];
+    for (let e = Math.floor(lo) - 1; e <= Math.ceil(hi); e++)
+      for (const m of [1, 2, 5]) {
+        const v = m * 10 ** e;
+        const l = Math.log10(v + offset);
+        if (l >= lo && l <= hi && v >= 1) out.push(v);
+      }
+    // Too many labels when zoomed out: keep the powers of ten.
+    return out.length > 8 ? out.filter(v => /^1/.test(String(v))) : out;
+  }
+
   function quadrant() {
     const { points, xMid, yMid } = A.quadrant;
-    const W = 760, H = 340, P = { l: 44, r: 16, t: 16, b: 30 };
+    const W = 760, H = 340, P = { l: 48, r: 16, t: 16, b: 30 };
     const lx = v => Math.log10(Math.max(v, 1e4));
     const ly = v => Math.log10(v + 1);
     const xs = points.map(p => lx(p.x)), ys = points.map(p => ly(p.y));
-    const x0 = Math.min(...xs, 4), x1 = Math.max(...xs, 6), y1 = Math.max(...ys, 1);
-    const sx = v => P.l + ((lx(v) - x0) / (x1 - x0)) * (W - P.l - P.r);
-    const sy = v => H - P.b - (ly(v) / y1) * (H - P.t - P.b);
+    const full = { x0: Math.min(...xs, 4) - 0.05, x1: Math.max(...xs, 6) + 0.05, y0: -0.05, y1: Math.max(...ys, 1) + 0.05 };
+    const v = qView || full;
+    const sx = val => P.l + ((lx(val) - v.x0) / (v.x1 - v.x0)) * (W - P.l - P.r);
+    const sy = val => H - P.b - ((ly(val) - v.y0) / (v.y1 - v.y0)) * (H - P.t - P.b);
+    const inX = x => x >= P.l && x <= W - P.r, inY = y => y >= P.t && y <= H - P.b;
+    const clampX = x => Math.min(Math.max(x, P.l), W - P.r), clampY = y => Math.min(Math.max(y, P.t), H - P.b);
     const mx = sx(xMid), my = sy(yMid);
     const traps = points.filter(p => p.trap).length;
     $("#trapCount").textContent = traps ? `${traps} trap session${traps > 1 ? "s" : ""}` : "no traps";
 
-    const label = (x, y, t, anchor, color = C.muted) => `<text x="${x}" y="${y}" text-anchor="${anchor}" font-family="ui-monospace, monospace" font-size="11" fill="${color}">${t}</text>`;
-    const ticks = [1e5, 1e6, 1e7, 1e8].filter(v => lx(v) >= x0 && lx(v) <= x1);
-    const dots = points
+    const pts = points
       .map(p => {
         const s = sessions.get(p.id);
-        const r = 4 + Math.min(8, Math.sqrt(s.subagents + 1) * 1.6);
-        const fill = p.trap ? C.crail : s.cluster ? C.ink : C.cloudy;
-        return `<circle cx="${sx(p.x).toFixed(1)}" cy="${sy(p.y).toFixed(1)}" r="${r.toFixed(1)}" fill="${fill}" fill-opacity="${p.trap ? 1 : 0.85}" stroke="${C.white}" stroke-width="1.5" class="cursor-pointer" data-session="${p.id}"><title>${esc(s.title)} · ${num(p.x)} tokens · ${s.edits} files, ${s.commits} commits, ${s.prs.length} PRs</title></circle>`;
+        return { ...p, s, cx: sx(p.x), cy: sy(p.y), r: 4 + Math.min(8, Math.sqrt(s.subagents + 1) * 1.6) };
+      })
+      .filter(p => inX(p.cx) && inY(p.cy));
+    const quadName = p =>
+      p.trap ? ["Q4 · Trap", "bg-crail text-white"]
+      : p.x >= xMid ? (p.y >= yMid ? ["Q1 · Heavy & shipped", "bg-ink text-white"] : ["Q4 · Heavy, little shipped", "bg-crail-50 text-crail-700"])
+      : p.y >= yMid ? ["Q2 · High leverage", "bg-ink text-white"] : ["Q3 · Quick check", "bg-line-soft text-ink-soft"];
+
+    const label = (x, y, t, anchor, color = C.muted) => `<text x="${x}" y="${y}" text-anchor="${anchor}" font-family="ui-monospace, monospace" font-size="11" fill="${color}">${t}</text>`;
+    const xTicks = niceTicks(v.x0, v.x1);
+    const yTicks = niceTicks(v.y0, v.y1, 1);
+    const qx = clampX(mx), qy = clampY(my);
+    const dots = pts
+      .map((p, i) => {
+        const fill = p.trap ? C.crail : p.s.cluster ? C.ink : C.cloudy;
+        return `<circle cx="${p.cx.toFixed(1)}" cy="${p.cy.toFixed(1)}" r="${p.r.toFixed(1)}" fill="${fill}" fill-opacity="${p.trap ? 1 : 0.85}" stroke="${C.white}" stroke-width="1.5" data-i="${i}" tabindex="0" role="button" aria-label="${esc(p.s.title)}: ${num(p.x)} tokens, ${p.s.edits} files, ${p.s.commits} commits, ${p.s.prs.length} PRs"></circle>`;
       })
       .join("");
-    $("#quadrant").innerHTML = `
-      <svg viewBox="0 0 ${W} ${H}" class="w-full h-auto max-h-[400px]" role="img" aria-label="Sessions by tokens used and work shipped">
-        <rect x="${mx}" y="${my}" width="${W - P.r - mx}" height="${H - P.b - my}" fill="#FBF2EE"></rect>
+    const zoomed = Boolean(qView);
+    $("#quadZoom").innerHTML = `
+      ${zoomed ? `<span class="chip bg-ink text-white">Zoomed · ${pts.length} of ${points.length}</span>` : ""}
+      <div role="group" aria-label="Zoom" class="flex border border-line rounded-lg overflow-hidden bg-white">
+        <button type="button" data-zoom="in" aria-label="Zoom in" class="w-8 h-8 text-sm font-semibold text-ink hover:bg-pampas-50">+</button>
+        <button type="button" data-zoom="out" aria-label="Zoom out" ${zoomed ? "" : "disabled"} class="w-8 h-8 text-sm font-semibold text-ink border-l border-line hover:bg-pampas-50 disabled:text-cloudy disabled:hover:bg-white">−</button>
+        <button type="button" data-zoom="reset" ${zoomed ? "" : "disabled"} class="px-2.5 h-8 text-xs font-semibold text-ink border-l border-line hover:bg-pampas-50 disabled:text-cloudy disabled:hover:bg-white">Reset</button>
+      </div>`;
+
+    const box = $("#quadrant");
+    box.innerHTML = `
+      <svg viewBox="0 0 ${W} ${H}" class="w-full h-auto max-h-[400px] select-none" role="img" aria-label="Sessions by tokens used and work shipped">
+        <defs><clipPath id="qClip"><rect x="${P.l}" y="${P.t}" width="${W - P.l - P.r}" height="${H - P.t - P.b}"></rect></clipPath></defs>
+        <g clip-path="url(#qClip)">
+          <rect x="${qx}" y="${P.t}" width="${W - P.r - qx}" height="${qy - P.t}" fill="none"></rect>
+          <rect x="${qx}" y="${qy}" width="${Math.max(0, W - P.r - qx)}" height="${Math.max(0, H - P.b - qy)}" fill="#FBF2EE"></rect>
+          ${xTicks.map(t => `<line x1="${sx(t)}" y1="${P.t}" x2="${sx(t)}" y2="${H - P.b}" stroke="${C.line}" stroke-opacity="0.6"></line>`).join("")}
+          ${yTicks.map(t => `<line x1="${P.l}" y1="${sy(t)}" x2="${W - P.r}" y2="${sy(t)}" stroke="${C.line}" stroke-opacity="0.6"></line>`).join("")}
+          ${inX(mx) ? `<line x1="${mx}" y1="${P.t}" x2="${mx}" y2="${H - P.b}" stroke="#C9C4B8" stroke-dasharray="4 4"></line>` : ""}
+          ${inY(my) ? `<line x1="${P.l}" y1="${my}" x2="${W - P.r}" y2="${my}" stroke="#C9C4B8" stroke-dasharray="4 4"></line>` : ""}
+        </g>
         <line x1="${P.l}" y1="${H - P.b}" x2="${W - P.r}" y2="${H - P.b}" stroke="${C.line}"></line>
         <line x1="${P.l}" y1="${P.t}" x2="${P.l}" y2="${H - P.b}" stroke="${C.line}"></line>
-        <line x1="${mx}" y1="${P.t}" x2="${mx}" y2="${H - P.b}" stroke="#D9D5CB" stroke-dasharray="4 4"></line>
-        <line x1="${P.l}" y1="${my}" x2="${W - P.r}" y2="${my}" stroke="#D9D5CB" stroke-dasharray="4 4"></line>
-        ${label(P.l + 8, P.t + 12, "Q2 · High leverage", "start")}
+        ${zoomed ? "" : `${label(P.l + 8, P.t + 12, "Q2 · High leverage", "start")}
         ${label(W - P.r - 8, P.t + 12, "Q1 · Heavy &amp; shipped", "end")}
         ${label(P.l + 8, H - P.b - 8, "Q3 · Quick checks", "start")}
-        ${label(W - P.r - 8, H - P.b - 8, "Q4 · Trap: heavy, little shipped", "end", "#9E4A2D")}
-        ${ticks.map(v => label(sx(v), H - 10, num(v), "middle")).join("")}
-        ${label(P.l - 6, P.t + 8, "more", "end")}
-        ${label(P.l - 6, H - P.b, "less", "end")}
-        ${dots}
-      </svg>`;
-    $("#quadrant").addEventListener("click", e => {
-      const id = e.target.getAttribute?.("data-session");
-      if (!id) return;
-      const s = sessions.get(id);
-      go(`#session/${id}`);
+        ${label(W - P.r - 8, H - P.b - 8, "Q4 · Trap: heavy, little shipped", "end", "#9E4A2D")}`}
+        ${xTicks.map(t => label(sx(t), H - 10, num(t), "middle")).join("")}
+        ${yTicks.map(t => label(P.l - 6, sy(t) + 4, num(t), "end")).join("")}
+        <g data-guides class="hidden">
+          <line data-gx x1="0" y1="0" x2="0" y2="${H - P.b}" stroke="${C.crail}" stroke-dasharray="3 3"></line>
+          <line data-gy x1="${P.l}" y1="0" x2="0" y2="0" stroke="${C.crail}" stroke-dasharray="3 3"></line>
+        </g>
+        <g data-dots clip-path="url(#qClip)">${dots}</g>
+        <circle data-ring r="0" fill="none" stroke="${C.crail}" stroke-width="2.5" class="hidden pointer-events-none"></circle>
+        <rect data-brush class="hidden pointer-events-none" fill="${C.crail}" fill-opacity="0.08" stroke="${C.crail}" stroke-dasharray="4 3"></rect>
+      </svg>
+      <div data-tip role="tooltip" class="hidden absolute z-20 w-[280px] card shadow-[0_12px_32px_rgba(35,33,30,0.16)] p-3.5 flex-col gap-2 pointer-events-none"></div>`;
+    box.classList.add("relative");
+
+    // Pixel <-> log-domain conversion for zooming.
+    const fromPx = (x, y) => ({
+      lxv: v.x0 + ((x - P.l) / (W - P.l - P.r)) * (v.x1 - v.x0),
+      lyv: v.y0 + ((H - P.b - y) / (H - P.t - P.b)) * (v.y1 - v.y0),
+    });
+    const setView = next => {
+      // Never zoom further out than everything, or into less than a sliver.
+      const w = Math.min(full.x1 - full.x0, Math.max(0.15, next.x1 - next.x0));
+      const h = Math.min(full.y1 - full.y0, Math.max(0.15, next.y1 - next.y0));
+      let x0 = Math.max(full.x0, Math.min(next.x0, full.x1 - w));
+      let y0 = Math.max(full.y0, Math.min(next.y0, full.y1 - h));
+      const isFull = w >= full.x1 - full.x0 - 1e-6 && h >= full.y1 - full.y0 - 1e-6;
+      qView = isFull ? null : { x0, x1: x0 + w, y0, y1: y0 + h };
+      quadrant();
+    };
+    const zoomAt = (cx, cy, factor) => {
+      const c = fromPx(cx, cy);
+      setView({
+        x0: c.lxv - (c.lxv - v.x0) * factor,
+        x1: c.lxv + (v.x1 - c.lxv) * factor,
+        y0: c.lyv - (c.lyv - v.y0) * factor,
+        y1: c.lyv + (v.y1 - c.lyv) * factor,
+      });
+    };
+    $("#quadZoom").onclick = e => {
+      const b = e.target.closest("[data-zoom]");
+      if (!b || b.disabled) return;
+      if (b.dataset.zoom === "reset") (qView = null), quadrant();
+      else zoomAt((P.l + W - P.r) / 2, (P.t + H - P.b) / 2, b.dataset.zoom === "in" ? 0.6 : 1 / 0.6);
+    };
+
+    const svg = box.querySelector("svg");
+    const tip = box.querySelector("[data-tip]");
+    const ring = box.querySelector("[data-ring]");
+    const guides = box.querySelector("[data-guides]");
+    const circles = [...box.querySelectorAll("[data-i]")];
+    let active = -1;
+
+    const toSvg = (clientX, clientY) => {
+      const pt = svg.createSVGPoint();
+      pt.x = clientX;
+      pt.y = clientY;
+      return pt.matrixTransform(svg.getScreenCTM().inverse());
+    };
+    const toBox = (x, y) => {
+      const pt = svg.createSVGPoint();
+      pt.x = x;
+      pt.y = y;
+      const scr = pt.matrixTransform(svg.getScreenCTM());
+      const b = box.getBoundingClientRect();
+      return { x: scr.x - b.left, y: scr.y - b.top };
+    };
+
+    function show(i) {
+      if (i === active) return;
+      active = i;
+      if (i < 0) {
+        tip.classList.add("hidden");
+        tip.classList.remove("flex");
+        ring.classList.add("hidden");
+        guides.classList.add("hidden");
+        svg.classList.remove("q-hover");
+        circles.forEach(c => c.classList.remove("q-on"));
+        return;
+      }
+      const p = pts[i];
+      const s = p.s;
+      const [qLabel, qTone] = quadName(p);
+      svg.classList.add("q-hover");
+      circles.forEach((c, j) => c.classList.toggle("q-on", j === i));
+      ring.setAttribute("cx", p.cx);
+      ring.setAttribute("cy", p.cy);
+      ring.setAttribute("r", p.r + 5);
+      ring.classList.remove("hidden");
+      guides.querySelector("[data-gx]").setAttribute("x1", p.cx);
+      guides.querySelector("[data-gx]").setAttribute("x2", p.cx);
+      guides.querySelector("[data-gx]").setAttribute("y1", p.cy);
+      guides.querySelector("[data-gy]").setAttribute("x2", p.cx);
+      guides.querySelector("[data-gy]").setAttribute("y1", p.cy);
+      guides.querySelector("[data-gy]").setAttribute("y2", p.cy);
+      guides.classList.remove("hidden");
+      const idea = s.cluster && clusters.get(s.cluster);
+      const stat = (k, v) => `<div class="flex flex-col"><span class="font-mono text-[10px] text-muted">${k}</span><span class="text-sm font-semibold">${v}</span></div>`;
+      tip.innerHTML = `
+        <div class="flex items-center justify-between gap-2"><span class="chip ${qTone}">${esc(qLabel)}</span><span class="font-mono text-[10px] text-muted">${when(s.last)}</span></div>
+        <div class="text-[13px] font-semibold leading-snug text-ink">${esc(cut(s.title, 90))}</div>
+        <div class="font-mono text-[11px] text-muted truncate">${esc(s.repo)}${idea ? ` · ${esc(cut(idea.name, 34))}` : ""}</div>
+        <div class="grid grid-cols-3 gap-2 border-t border-line-soft pt-2">
+          ${stat("tokens", num(p.x))}${stat("outcome", p.y)}${stat("subagents", s.subagents)}
+          ${stat("files", s.edits)}${stat("commits", s.commits)}${stat("PRs", s.prs.length)}
+        </div>
+        <div class="text-[11px] text-crail-700 font-medium">Click to read the conversation →</div>`;
+      tip.classList.remove("hidden");
+      tip.classList.add("flex");
+      // Keep the card inside the chart: flip left/up near the edges.
+      const at = toBox(p.cx, p.cy);
+      const bw = box.clientWidth, bh = box.clientHeight;
+      const left = at.x + 18 + 280 > bw ? at.x - 18 - 280 : at.x + 18;
+      const top = Math.min(Math.max(at.y - 40, 0), Math.max(0, bh - tip.offsetHeight));
+      tip.style.left = `${Math.max(0, left)}px`;
+      tip.style.top = `${top}px`;
+    }
+
+    // Drag to draw a box and zoom into it; a click without a drag opens a dot.
+    const brush = box.querySelector("[data-brush]");
+    let drag = null;
+    svg.addEventListener("mousedown", e => {
+      if (e.button !== 0) return;
+      const m = toSvg(e.clientX, e.clientY);
+      drag = { x: m.x, y: m.y, moved: false };
+    });
+    window.addEventListener("mouseup", function up(e) {
+      window.removeEventListener("mouseup", up);
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      brush.classList.add("hidden");
+      if (!d.moved) return;
+      const m = toSvg(e.clientX, e.clientY);
+      const a = fromPx(clampX(Math.min(d.x, m.x)), clampY(Math.max(d.y, m.y)));
+      const b = fromPx(clampX(Math.max(d.x, m.x)), clampY(Math.min(d.y, m.y)));
+      setView({ x0: a.lxv, x1: b.lxv, y0: a.lyv, y1: b.lyv });
+    });
+    // Pinch on a trackpad (or ⌘/Ctrl + scroll) zooms around the pointer;
+    // plain scrolling still scrolls the page.
+    svg.addEventListener(
+      "wheel",
+      e => {
+        if (!e.ctrlKey && !e.metaKey) return;
+        e.preventDefault();
+        const m = toSvg(e.clientX, e.clientY);
+        zoomAt(m.x, m.y, Math.exp(e.deltaY * 0.01));
+      },
+      { passive: false }
+    );
+    svg.addEventListener("dblclick", () => {
+      if (qView) (qView = null), quadrant();
+    });
+
+    // Snap to the nearest dot within reach, so small dots are easy to hit.
+    svg.addEventListener("mousemove", e => {
+      const m = toSvg(e.clientX, e.clientY);
+      if (drag) {
+        if (Math.abs(m.x - drag.x) + Math.abs(m.y - drag.y) > 6) drag.moved = true;
+        if (drag.moved) {
+          show(-1);
+          brush.setAttribute("x", Math.min(drag.x, m.x));
+          brush.setAttribute("y", Math.min(drag.y, m.y));
+          brush.setAttribute("width", Math.abs(m.x - drag.x));
+          brush.setAttribute("height", Math.abs(m.y - drag.y));
+          brush.classList.remove("hidden");
+          return;
+        }
+      }
+      let best = -1, bestD = 22 * 22;
+      pts.forEach((p, i) => {
+        const d = (p.cx - m.x) ** 2 + (p.cy - m.y) ** 2;
+        if (d < bestD) (bestD = d), (best = i);
+      });
+      show(best);
+      svg.style.cursor = best >= 0 ? "pointer" : "crosshair";
+    });
+    svg.addEventListener("mouseleave", () => show(-1));
+    svg.addEventListener("click", e => {
+      if (e.detail > 1) return; // part of a double-click
+      if (active >= 0) go(`#session/${pts[active].id}`);
+    });
+    svg.style.cursor = "crosshair";
+    circles.forEach((c, i) => {
+      c.addEventListener("focus", () => show(i));
+      c.addEventListener("blur", () => show(-1));
+      c.addEventListener("keydown", e => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          go(`#session/${pts[i].id}`);
+        }
+      });
     });
   }
 

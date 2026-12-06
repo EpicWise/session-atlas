@@ -19,6 +19,8 @@ const HELP = {
         "<b>Trap</b> (Crail): at least 2× the median tokens with a below-median outcome.",
         "Dot size = number of subagents. Dark = part of an idea, grey = standalone.",
       ])}
+      ${h("EXPLORING")}
+      <p class="m-0">Hover a dot for its numbers, click to read it. Drag a box to zoom into an area, pinch (or ⌘-scroll) to zoom around the pointer, and double-click or Reset to see everything again.</p>
       ${h("KEEP IN MIND")}
       <p class="m-0">It counts output, not quality. Research and planning sessions score low here by design.</p>`,
   },

@@ -9,3 +9,7 @@
   .tag { @apply font-mono text-[11px] rounded-md px-2 py-0.5; }
   .btn { @apply inline-flex items-center justify-center rounded-lg px-3 min-h-[36px] text-xs font-semibold transition-colors; }
 }
+
+/* Effort chart: fade the other dots while one is hovered. */
+.q-hover [data-dots] circle { opacity: 0.3; transition: opacity 120ms; }
+.q-hover [data-dots] circle.q-on { opacity: 1; }

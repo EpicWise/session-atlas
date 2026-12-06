@@ -94,14 +94,14 @@ function render(model, { css, archive, token = null }) {
               <h2 class="m-0 text-base font-semibold">Effort vs. outcome</h2>
               <span class="eyebrow">tokens × (files + 3·commits + 5·PRs) · last 30 days · log scales</span>
             </div>
-            <div class="flex items-center gap-2"><span id="trapCount" class="chip bg-crail-50 text-crail-700"></span>${helpButton("quadrant")}</div>
+            <div class="flex flex-wrap items-center gap-2"><span id="trapCount" class="chip bg-crail-50 text-crail-700"></span><div id="quadZoom" class="flex items-center gap-2"></div>${helpButton("quadrant")}</div>
           </div>
           <div id="quadrant" class="flex-1 flex items-center"></div>
           <div class="flex flex-wrap gap-4 text-xs text-muted">
             <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-ink"></span>In an idea cluster</span>
             <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-cloudy"></span>Standalone</span>
             <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-crail"></span>Trap: 2× median tokens, below-median outcome</span>
-            <span>Dot size = subagents. Click a dot to read the session.</span>
+            <span>Dot size = subagents. Hover a dot for details, click to read it. Drag a box to zoom in, pinch or ⌘-scroll to zoom, double-click to reset.</span>
           </div>
         </section>
 
