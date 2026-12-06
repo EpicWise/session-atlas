@@ -61,6 +61,8 @@ function build({ sessions, decisions }, { now = Date.now(), merged = new Set() }
         g.updateNodeAttribute(key, "df", d => d + 1);
       }
     };
+    // Only tickets the person typed (or put in a branch name) link sessions;
+    // ones Claude merely mentions would glue unrelated work together.
     for (const [t, n] of Object.entries(s.tickets)) link(`t:${t}`, "ticket", t, n);
     for (const b of s.branches) link(`b:${s.repo}#${b}`, "branch", b);
     for (const [f, n] of Object.entries(s.edits)) link(`f:${f}`, "file", f.split(":").pop(), n);
@@ -128,7 +130,7 @@ function build({ sessions, decisions }, { now = Date.now(), merged = new Set() }
 
   const openDecisions = decisions.filter(d => d.open);
   const decisionsFor = list => {
-    const tickets = new Set(list.flatMap(s => Object.keys(s.tickets)));
+    const tickets = new Set(list.flatMap(s => [...Object.keys(s.tickets), ...Object.keys(s.mentions || {})]));
     const dirs = new Set(list.map(s => s.cwd));
     return decisions.filter(
       d => d.tickets.some(t => tickets.has(t)) || dirs.has(require("path").dirname(d.file))
@@ -234,7 +236,7 @@ function build({ sessions, decisions }, { now = Date.now(), merged = new Set() }
   const resume = sessions
     .filter(s => age(s.last, now) <= 14)
     .map(s => {
-      const open = openDecisions.filter(d => d.tickets.some(t => s.tickets[t])).length;
+      const open = openDecisions.filter(d => d.tickets.some(t => s.tickets[t] || s.mentions?.[t])).length;
       const signals = [];
       if (open) signals.push({ w: 3, label: `${open} open decision${open > 1 ? "s" : ""}` });
       if (s.lastSpeaker === "user") signals.push({ w: 2.5, label: "Stopped mid-task" });
