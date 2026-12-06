@@ -81,70 +81,140 @@
         : `<div class="card rounded-[12px] px-4 py-3.5 flex flex-col gap-1.5"><span class="eyebrow">${label}</span><span class="text-3xl font-semibold tracking-tight">${value}</span><span class="text-xs text-muted">${sub}</span></div>`;
     $("#kpis").innerHTML = [
       tile("Sessions · 7d", k.sessions7, `of ${k.sessions} all-time`),
-      tile("Tokens · 7d", num(k.tokens7), `${num(k.tokens)} all-time`),
+      tile("Est. spend · 7d", `$${Math.round(k.spend7).toLocaleString()}`, `$${Math.round(k.spend).toLocaleString()} all-time · ${num(k.tokens7)} tokens`),
       tile("Subagents · 7d", k.subagents7, `${k.subagents} all-time`),
       tile("Projects · 7d", k.repos7, k.topRepo7 ? `most: ${esc(cut(k.topRepo7, 22))}` : "—"),
-      tile("PRs · 7d", k.prs7, `${k.commits7} commits`),
+      tile("PRs · 7d", k.prs7, `${k.merged7} merged · ${k.commits7} commits`),
       tile("Open decisions", k.openDecisions, `${k.clusters} idea clusters`, true),
     ].join("");
   }
 
-  // Zoom state for the effort chart, in log10 units; null = everything.
+  // --- token yield chart -----------------------------------------------------------
+  // Zoom state in log10 units (null = everything), which items to show, and an
+  // optional dollar value per unit of work that turns relative yield into a real
+  // break-even.
   let qView = null;
+  const store = {
+    get: (k, d) => {
+      try {
+        return localStorage.getItem(k) ?? d;
+      } catch {
+        return d;
+      }
+    },
+    set: (k, v) => {
+      try {
+        v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v);
+      } catch {}
+    },
+  };
+  let yMode = store.get("atlas-yield-mode", "ideas");
+  let unitValue = parseFloat(store.get("atlas-unit-value", "")) || null;
 
-  function niceTicks(lo, hi, offset = 0) {
-    // Values at 1, 2, 5 × 10^n that fall inside [lo, hi] (log10 space).
+  // 1, 2, 5 × 10^n inside [lo, hi] (log10 space); powers of ten only when crowded.
+  function logTicks(lo, hi) {
     const out = [];
     for (let e = Math.floor(lo) - 1; e <= Math.ceil(hi); e++)
       for (const m of [1, 2, 5]) {
         const v = m * 10 ** e;
-        const l = Math.log10(v + offset);
-        if (l >= lo && l <= hi && v >= 1) out.push(v);
+        if (Math.log10(v) >= lo && Math.log10(v) <= hi) out.push(v);
       }
-    // Too many labels when zoomed out: keep the powers of ten.
     return out.length > 8 ? out.filter(v => /^1/.test(String(v))) : out;
   }
+  const money = v => (v >= 1000 ? `$${(v / 1000).toFixed(v >= 10000 ? 0 : 1)}K` : v >= 10 ? `$${v.toFixed(0)}` : v >= 1 ? `$${v.toFixed(1)}` : `$${v.toFixed(2)}`);
+  const times = v => (v >= 10 ? `${v.toFixed(0)}×` : v >= 1 ? `${+v.toFixed(1)}×` : `${+v.toFixed(2)}×`);
+
+  const CLASS = {
+    high: { name: "High-yield", color: C.ink, chip: "bg-ink text-white" },
+    explore: { name: "Exploratory / mixed", color: C.cloudy, chip: "bg-line-soft text-ink-soft" },
+    low: { name: "Low-yield", color: C.crail, chip: "bg-crail text-white" },
+  };
 
   function quadrant() {
-    const { points, xMid, yMid } = A.quadrant;
-    const W = 760, H = 340, P = { l: 48, r: 16, t: 16, b: 30 };
-    const lx = v => Math.log10(Math.max(v, 1e4));
-    const ly = v => Math.log10(v + 1);
-    const xs = points.map(p => lx(p.x)), ys = points.map(p => ly(p.y));
-    const full = { x0: Math.min(...xs, 4) - 0.05, x1: Math.max(...xs, 6) + 0.05, y0: -0.05, y1: Math.max(...ys, 1) + 0.05 };
+    const data = A.yield[yMode];
+    const FLOOR = 0.02; // where "no output" sits on the log axis
+    // Drawn at the card's real width (1 unit = 1 px), so it fills the space and
+    // text stays the same size on any screen.
+    const W = Math.max(420, Math.round($("#quadrant").clientWidth) || 760);
+    const H = Math.round(Math.min(580, Math.max(380, W * 0.5)));
+    const P = { l: 52, r: 16, t: 18, b: 34 };
+    const yOf = i => Math.max(FLOOR, unitValue ? (i.work * unitValue) / i.cost : i.rel);
+    // With a dollar value per unit, the line is a real break-even: colours and
+    // hints follow it instead of the median.
+    const items = data.items.map(i => {
+      if (!unitValue || i.cls === "explore") return i;
+      const y = (i.work * unitValue) / i.cost;
+      const cls = y >= 1 ? "high" : "low";
+      return { ...i, cls, routeCheaper: cls === "low" && y < 0.5 && i.topTierShare >= 0.7 && i.cost >= 5 };
+    });
+    if (!items.length) {
+      $("#quadrant").innerHTML = `<p class="text-sm text-muted">No priced sessions yet.</p>`;
+      return;
+    }
+    const lx = v => Math.log10(Math.max(v, 0.01));
+    const ly = v => Math.log10(v);
+    const xs = items.map(i => lx(i.cost)), ys = items.map(i => ly(yOf(i)));
+    const full = { x0: Math.min(...xs) - 0.15, x1: Math.max(...xs) + 0.2, y0: ly(FLOOR) - 0.25, y1: Math.max(...ys, 0.6) + 0.25 };
     const v = qView || full;
     const sx = val => P.l + ((lx(val) - v.x0) / (v.x1 - v.x0)) * (W - P.l - P.r);
     const sy = val => H - P.b - ((ly(val) - v.y0) / (v.y1 - v.y0)) * (H - P.t - P.b);
     const inX = x => x >= P.l && x <= W - P.r, inY = y => y >= P.t && y <= H - P.b;
     const clampX = x => Math.min(Math.max(x, P.l), W - P.r), clampY = y => Math.min(Math.max(y, P.t), H - P.b);
-    const mx = sx(xMid), my = sy(yMid);
-    const traps = points.filter(p => p.trap).length;
-    $("#trapCount").textContent = traps ? `${traps} trap session${traps > 1 ? "s" : ""}` : "no traps";
+    const maxCost = Math.max(...items.map(i => i.cost));
+    const mx = sx(data.costMid), my = sy(1);
+    const zoomed = Boolean(qView);
 
-    const pts = points
+    const pts = items
+      .map(i => ({ ...i, y: yOf(i), cx: sx(i.cost), cy: sy(yOf(i)), r: 5 + 20 * Math.sqrt(i.cost / maxCost) }))
+      .filter(p => inX(p.cx) && inY(p.cy))
+      .sort((a, b) => b.r - a.r); // small bubbles on top
+    const lows = items.filter(i => i.cls === "low").length;
+    $("#trapCount").textContent = lows ? `${lows} to fix` : "nothing to fix";
+
+    // Names written next to the bubbles: every idea, or the 8 costliest sessions.
+    const named = new Set((yMode === "ideas" ? pts : [...pts].sort((a, b) => b.cost - a.cost).slice(0, 8)).map(p => p.id));
+    const boxes = [];
+    const labels = pts
+      .filter(p => named.has(p.id))
+      .sort((a, b) => b.cost - a.cost)
       .map(p => {
-        const s = sessions.get(p.id);
-        return { ...p, s, cx: sx(p.x), cy: sy(p.y), r: 4 + Math.min(8, Math.sqrt(s.subagents + 1) * 1.6) };
+        const text = cut(p.label, 30);
+        const w = text.length * 6.4;
+        for (const side of [1, -1]) {
+          const x = side > 0 ? p.cx + p.r + 6 : p.cx - p.r - 6 - w;
+          const box = { x0: x - 2, x1: x + w + 2, y0: p.cy - 9, y1: p.cy + 6 };
+          if (box.x0 < P.l || box.x1 > W - P.r) continue;
+          if (boxes.some(b => b.x0 < box.x1 && box.x0 < b.x1 && b.y0 < box.y1 && box.y0 < b.y1)) continue;
+          boxes.push(box);
+          return `<text x="${x}" y="${p.cy + 4}" font-size="11.5" font-weight="600" fill="${C.ink}" paint-order="stroke" stroke="${C.white}" stroke-width="3" class="pointer-events-none">${esc(text)}</text>`;
+        }
+        return "";
       })
-      .filter(p => inX(p.cx) && inY(p.cy));
-    const quadName = p =>
-      p.trap ? ["Q4 · Trap", "bg-crail text-white"]
-      : p.x >= xMid ? (p.y >= yMid ? ["Q1 · Heavy & shipped", "bg-ink text-white"] : ["Q4 · Heavy, little shipped", "bg-crail-50 text-crail-700"])
-      : p.y >= yMid ? ["Q2 · High leverage", "bg-ink text-white"] : ["Q3 · Quick check", "bg-line-soft text-ink-soft"];
+      .join("");
 
-    const label = (x, y, t, anchor, color = C.muted) => `<text x="${x}" y="${y}" text-anchor="${anchor}" font-family="ui-monospace, monospace" font-size="11" fill="${color}">${t}</text>`;
-    const xTicks = niceTicks(v.x0, v.x1);
-    const yTicks = niceTicks(v.y0, v.y1, 1);
+    const label = (x, y, t, anchor, color = C.muted, weight = 400) => `<text x="${x}" y="${y}" text-anchor="${anchor}" font-family="ui-monospace, monospace" font-size="11" font-weight="${weight}" letter-spacing="0.06em" fill="${color}">${t}</text>`;
+    const xTicks = logTicks(v.x0, v.x1);
+    const yTicks = logTicks(Math.max(v.y0, ly(FLOOR) + 0.15), v.y1);
     const qx = clampX(mx), qy = clampY(my);
     const dots = pts
       .map((p, i) => {
-        const fill = p.trap ? C.crail : p.s.cluster ? C.ink : C.cloudy;
-        return `<circle cx="${p.cx.toFixed(1)}" cy="${p.cy.toFixed(1)}" r="${p.r.toFixed(1)}" fill="${fill}" fill-opacity="${p.trap ? 1 : 0.85}" stroke="${C.white}" stroke-width="1.5" data-i="${i}" tabindex="0" role="button" aria-label="${esc(p.s.title)}: ${num(p.x)} tokens, ${p.s.edits} files, ${p.s.commits} commits, ${p.s.prs.length} PRs"></circle>`;
+        const c = CLASS[p.cls].color;
+        return `<g data-i="${i}" tabindex="0" role="button" aria-label="${esc(p.label)}: ${CLASS[p.cls].name}, ${money(p.cost)}, yield ${times(p.y)}">
+          <circle cx="${p.cx.toFixed(1)}" cy="${p.cy.toFixed(1)}" r="${p.r.toFixed(1)}" fill="${c}" fill-opacity="0.16" stroke="${c}" stroke-width="1.75"></circle>
+          <circle cx="${p.cx.toFixed(1)}" cy="${p.cy.toFixed(1)}" r="2.5" fill="${c}"></circle></g>`;
       })
       .join("");
-    const zoomed = Boolean(qView);
+    const beLabel = unitValue ? `BREAK-EVEN · 1 UNIT = ${money(unitValue)}` : "BREAK-EVEN · YIELD 1 = YOUR MEDIAN";
+    const beW = beLabel.length * 7.9 + 14;
+
     $("#quadZoom").innerHTML = `
-      ${zoomed ? `<span class="chip bg-ink text-white">Zoomed · ${pts.length} of ${points.length}</span>` : ""}
+      <div role="group" aria-label="Show" class="flex border border-line rounded-lg overflow-hidden bg-white">
+        ${["ideas", "sessions"].map(m => `<button type="button" data-ymode="${m}" aria-pressed="${yMode === m}" class="px-2.5 h-8 text-xs font-semibold ${yMode === m ? "bg-ink text-white" : "text-ink hover:bg-pampas-50"}">${m === "ideas" ? "Ideas" : "Sessions · 30d"}</button>`).join("")}
+      </div>
+      <label class="flex items-center gap-1.5 h-8 border border-line rounded-lg bg-white px-2 text-xs text-muted" title="Optional: what one unit of useful work is worth to you. Without it, yield is relative to your median.">
+        1 unit = $<input data-unit type="number" min="0" step="1" placeholder="—" value="${unitValue ?? ""}" class="w-14 bg-transparent outline-none text-ink font-semibold" aria-label="Dollar value of one unit of useful work">
+      </label>
+      ${zoomed ? `<span class="chip bg-ink text-white">Zoomed · ${pts.length} of ${items.length}</span>` : ""}
       <div role="group" aria-label="Zoom" class="flex border border-line rounded-lg overflow-hidden bg-white">
         <button type="button" data-zoom="in" aria-label="Zoom in" class="w-8 h-8 text-sm font-semibold text-ink hover:bg-pampas-50">+</button>
         <button type="button" data-zoom="out" aria-label="Zoom out" ${zoomed ? "" : "disabled"} class="w-8 h-8 text-sm font-semibold text-ink border-l border-line hover:bg-pampas-50 disabled:text-cloudy disabled:hover:bg-white">−</button>
@@ -153,33 +223,36 @@
 
     const box = $("#quadrant");
     box.innerHTML = `
-      <svg viewBox="0 0 ${W} ${H}" class="w-full h-auto max-h-[400px] select-none" role="img" aria-label="Sessions by tokens used and work shipped">
+      <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" class="block max-w-full h-auto select-none" role="img" aria-label="Token yield: useful work per dollar against estimated cost">
         <defs><clipPath id="qClip"><rect x="${P.l}" y="${P.t}" width="${W - P.l - P.r}" height="${H - P.t - P.b}"></rect></clipPath></defs>
+        <rect x="${P.l}" y="${P.t}" width="${W - P.l - P.r}" height="${H - P.t - P.b}" fill="${C.white}" stroke="${C.line}"></rect>
         <g clip-path="url(#qClip)">
-          <rect x="${qx}" y="${P.t}" width="${W - P.r - qx}" height="${qy - P.t}" fill="none"></rect>
           <rect x="${qx}" y="${qy}" width="${Math.max(0, W - P.r - qx)}" height="${Math.max(0, H - P.b - qy)}" fill="#FBF2EE"></rect>
-          ${xTicks.map(t => `<line x1="${sx(t)}" y1="${P.t}" x2="${sx(t)}" y2="${H - P.b}" stroke="${C.line}" stroke-opacity="0.6"></line>`).join("")}
-          ${yTicks.map(t => `<line x1="${P.l}" y1="${sy(t)}" x2="${W - P.r}" y2="${sy(t)}" stroke="${C.line}" stroke-opacity="0.6"></line>`).join("")}
+          ${xTicks.map(t => `<line x1="${sx(t)}" y1="${P.t}" x2="${sx(t)}" y2="${H - P.b}" stroke="${C.line}" stroke-opacity="0.55"></line>`).join("")}
+          ${yTicks.map(t => `<line x1="${P.l}" y1="${sy(t)}" x2="${W - P.r}" y2="${sy(t)}" stroke="${C.line}" stroke-opacity="0.55"></line>`).join("")}
+          ${inY(sy(FLOOR)) ? `<rect x="${P.l}" y="${sy(FLOOR) - 10}" width="${W - P.l - P.r}" height="20" fill="${C.pampas}" fill-opacity="0.7"></rect>` : ""}
           ${inX(mx) ? `<line x1="${mx}" y1="${P.t}" x2="${mx}" y2="${H - P.b}" stroke="#C9C4B8" stroke-dasharray="4 4"></line>` : ""}
-          ${inY(my) ? `<line x1="${P.l}" y1="${my}" x2="${W - P.r}" y2="${my}" stroke="#C9C4B8" stroke-dasharray="4 4"></line>` : ""}
+          ${inY(my) ? `<line x1="${P.l}" y1="${my}" x2="${W - P.r}" y2="${my}" stroke="${C.crail}" stroke-width="1.5" stroke-dasharray="6 4"></line>` : ""}
         </g>
-        <line x1="${P.l}" y1="${H - P.b}" x2="${W - P.r}" y2="${H - P.b}" stroke="${C.line}"></line>
-        <line x1="${P.l}" y1="${P.t}" x2="${P.l}" y2="${H - P.b}" stroke="${C.line}"></line>
-        ${zoomed ? "" : `${label(P.l + 8, P.t + 12, "Q2 · High leverage", "start")}
-        ${label(W - P.r - 8, P.t + 12, "Q1 · Heavy &amp; shipped", "end")}
-        ${label(P.l + 8, H - P.b - 8, "Q3 · Quick checks", "start")}
-        ${label(W - P.r - 8, H - P.b - 8, "Q4 · Trap: heavy, little shipped", "end", "#9E4A2D")}`}
-        ${xTicks.map(t => label(sx(t), H - 10, num(t), "middle")).join("")}
-        ${yTicks.map(t => label(P.l - 6, sy(t) + 4, num(t), "end")).join("")}
+        ${zoomed ? "" : `${label(P.l + 10, P.t + 16, "SCALE THIS", "start", C.muted, 600)}
+        ${label(W - P.r - 10, P.t + 16, "IMPORTANT — OPTIMIZE", "end", C.muted, 600)}
+        ${inY(my + 18) ? label(W - P.r - 10, my + 18, "FIX, ROUTE CHEAPER, OR STOP", "end", "#9E4A2D", 700) : ""}
+        ${inY(my + 18) ? label(P.l + 10, my + 34, "LOW PRIORITY", "start", C.muted, 600) : ""}`}
+        ${inY(my) ? `<rect x="${P.l + 8}" y="${my - 21}" width="${beW}" height="17" rx="3" fill="${C.crail}"></rect>${label(P.l + 16, my - 8.5, beLabel, "start", C.white, 600)}` : ""}
+        ${inY(sy(FLOOR)) ? label(W - P.r - 8, sy(FLOOR) + 4, "NO OUTPUT", "end", C.muted) : ""}
+        ${xTicks.map(t => label(sx(t), H - 14, money(t), "middle")).join("")}
+        ${yTicks.map(t => label(P.l - 6, sy(t) + 4, times(t), "end")).join("")}
+        ${label((P.l + W - P.r) / 2, H - 1, "ESTIMATED COST →", "middle", C.ink, 600)}
         <g data-guides class="hidden">
           <line data-gx x1="0" y1="0" x2="0" y2="${H - P.b}" stroke="${C.crail}" stroke-dasharray="3 3"></line>
           <line data-gy x1="${P.l}" y1="0" x2="0" y2="0" stroke="${C.crail}" stroke-dasharray="3 3"></line>
         </g>
         <g data-dots clip-path="url(#qClip)">${dots}</g>
+        <g clip-path="url(#qClip)">${labels}</g>
         <circle data-ring r="0" fill="none" stroke="${C.crail}" stroke-width="2.5" class="hidden pointer-events-none"></circle>
         <rect data-brush class="hidden pointer-events-none" fill="${C.crail}" fill-opacity="0.08" stroke="${C.crail}" stroke-dasharray="4 3"></rect>
       </svg>
-      <div data-tip role="tooltip" class="hidden absolute z-20 w-[280px] card shadow-[0_12px_32px_rgba(35,33,30,0.16)] p-3.5 flex-col gap-2 pointer-events-none"></div>`;
+      <div data-tip role="tooltip" class="hidden absolute z-20 w-[290px] card shadow-[0_12px_32px_rgba(35,33,30,0.16)] p-3.5 flex-col gap-2 pointer-events-none"></div>`;
     box.classList.add("relative");
 
     // Pixel <-> log-domain conversion for zooming.
@@ -191,8 +264,8 @@
       // Never zoom further out than everything, or into less than a sliver.
       const w = Math.min(full.x1 - full.x0, Math.max(0.15, next.x1 - next.x0));
       const h = Math.min(full.y1 - full.y0, Math.max(0.15, next.y1 - next.y0));
-      let x0 = Math.max(full.x0, Math.min(next.x0, full.x1 - w));
-      let y0 = Math.max(full.y0, Math.min(next.y0, full.y1 - h));
+      const x0 = Math.max(full.x0, Math.min(next.x0, full.x1 - w));
+      const y0 = Math.max(full.y0, Math.min(next.y0, full.y1 - h));
       const isFull = w >= full.x1 - full.x0 - 1e-6 && h >= full.y1 - full.y0 - 1e-6;
       qView = isFull ? null : { x0, x1: x0 + w, y0, y1: y0 + h };
       quadrant();
@@ -207,17 +280,31 @@
       });
     };
     $("#quadZoom").onclick = e => {
+      const m = e.target.closest("[data-ymode]");
+      if (m) {
+        yMode = m.dataset.ymode;
+        store.set("atlas-yield-mode", yMode);
+        qView = null;
+        return quadrant();
+      }
       const b = e.target.closest("[data-zoom]");
       if (!b || b.disabled) return;
       if (b.dataset.zoom === "reset") (qView = null), quadrant();
       else zoomAt((P.l + W - P.r) / 2, (P.t + H - P.b) / 2, b.dataset.zoom === "in" ? 0.6 : 1 / 0.6);
+    };
+    $("#quadZoom").onchange = e => {
+      if (!e.target.matches("[data-unit]")) return;
+      unitValue = parseFloat(e.target.value) > 0 ? parseFloat(e.target.value) : null;
+      store.set("atlas-unit-value", unitValue);
+      qView = null;
+      quadrant();
     };
 
     const svg = box.querySelector("svg");
     const tip = box.querySelector("[data-tip]");
     const ring = box.querySelector("[data-ring]");
     const guides = box.querySelector("[data-guides]");
-    const circles = [...box.querySelectorAll("[data-i]")];
+    const nodes = [...box.querySelectorAll("[data-i]")];
     let active = -1;
 
     const toSvg = (clientX, clientY) => {
@@ -234,6 +321,7 @@
       const b = box.getBoundingClientRect();
       return { x: scr.x - b.left, y: scr.y - b.top };
     };
+    const open = p => go(p.kind === "idea" ? `#graph/${p.id}` : `#session/${p.id}`);
 
     function show(i) {
       if (i === active) return;
@@ -244,48 +332,47 @@
         ring.classList.add("hidden");
         guides.classList.add("hidden");
         svg.classList.remove("q-hover");
-        circles.forEach(c => c.classList.remove("q-on"));
+        nodes.forEach(c => c.classList.remove("q-on"));
         return;
       }
       const p = pts[i];
-      const s = p.s;
-      const [qLabel, qTone] = quadName(p);
+      const k = CLASS[p.cls];
       svg.classList.add("q-hover");
-      circles.forEach((c, j) => c.classList.toggle("q-on", j === i));
+      nodes.forEach((c, j) => c.classList.toggle("q-on", j === i));
       ring.setAttribute("cx", p.cx);
       ring.setAttribute("cy", p.cy);
       ring.setAttribute("r", p.r + 5);
       ring.classList.remove("hidden");
-      guides.querySelector("[data-gx]").setAttribute("x1", p.cx);
-      guides.querySelector("[data-gx]").setAttribute("x2", p.cx);
-      guides.querySelector("[data-gx]").setAttribute("y1", p.cy);
-      guides.querySelector("[data-gy]").setAttribute("x2", p.cx);
-      guides.querySelector("[data-gy]").setAttribute("y1", p.cy);
-      guides.querySelector("[data-gy]").setAttribute("y2", p.cy);
+      const gx = guides.querySelector("[data-gx]"), gy = guides.querySelector("[data-gy]");
+      gx.setAttribute("x1", p.cx);
+      gx.setAttribute("x2", p.cx);
+      gx.setAttribute("y1", p.cy);
+      gy.setAttribute("x2", p.cx);
+      gy.setAttribute("y1", p.cy);
+      gy.setAttribute("y2", p.cy);
       guides.classList.remove("hidden");
-      const idea = s.cluster && clusters.get(s.cluster);
-      const stat = (k, v) => `<div class="flex flex-col"><span class="font-mono text-[10px] text-muted">${k}</span><span class="text-sm font-semibold">${v}</span></div>`;
+      const stat = (name, val) => `<div class="flex flex-col"><span class="font-mono text-[10px] text-muted">${name}</span><span class="text-sm font-semibold">${val}</span></div>`;
       tip.innerHTML = `
-        <div class="flex items-center justify-between gap-2"><span class="chip ${qTone}">${esc(qLabel)}</span><span class="font-mono text-[10px] text-muted">${when(s.last)}</span></div>
-        <div class="text-[13px] font-semibold leading-snug text-ink">${esc(cut(s.title, 90))}</div>
-        <div class="font-mono text-[11px] text-muted truncate">${esc(s.repo)}${idea ? ` · ${esc(cut(idea.name, 34))}` : ""}</div>
+        <div class="flex items-center justify-between gap-2"><span class="chip ${k.chip}">${k.name}</span><span class="font-mono text-[10px] text-muted">${p.kind === "idea" ? `${p.sessions} sessions · ` : ""}${day(p.last)}</span></div>
+        <div class="text-[13px] font-semibold leading-snug text-ink">${esc(cut(p.label, 90))}</div>
         <div class="grid grid-cols-3 gap-2 border-t border-line-soft pt-2">
-          ${stat("tokens", num(p.x))}${stat("outcome", p.y)}${stat("subagents", s.subagents)}
-          ${stat("files", s.edits)}${stat("commits", s.commits)}${stat("PRs", s.prs.length)}
+          ${stat("est. cost", money(p.cost))}${stat("work units", p.work)}${stat(unitValue ? "yield" : "vs median", p.work ? times(p.y) : "none")}
+          ${stat("files", p.files)}${stat("commits", p.commits)}${stat("PRs merged", `${p.prsMerged}/${p.prs}`)}
         </div>
-        <div class="text-[11px] text-crail-700 font-medium">Click to read the conversation →</div>`;
+        ${p.routeCheaper ? `<div class="rounded-lg bg-crail-50 text-crail-700 text-[11px] leading-snug px-2.5 py-1.5"><b>Route cheaper?</b> ${Math.round(p.topTierShare * 100)}% of this spend ran on Opus/Fable-tier models for little output. A Sonnet or Haiku model may do this kind of work for less.</div>` : ""}
+        <div class="text-[11px] text-crail-700 font-medium">${p.kind === "idea" ? "Click to open this idea in the graph →" : "Click to read the conversation →"}</div>`;
       tip.classList.remove("hidden");
       tip.classList.add("flex");
       // Keep the card inside the chart: flip left/up near the edges.
       const at = toBox(p.cx, p.cy);
       const bw = box.clientWidth, bh = box.clientHeight;
-      const left = at.x + 18 + 280 > bw ? at.x - 18 - 280 : at.x + 18;
+      const left = at.x + p.r + 290 > bw ? at.x - p.r - 12 - 290 : at.x + p.r + 12;
       const top = Math.min(Math.max(at.y - 40, 0), Math.max(0, bh - tip.offsetHeight));
       tip.style.left = `${Math.max(0, left)}px`;
       tip.style.top = `${top}px`;
     }
 
-    // Drag to draw a box and zoom into it; a click without a drag opens a dot.
+    // Drag to draw a box and zoom into it; a click without a drag opens a bubble.
     const brush = box.querySelector("[data-brush]");
     let drag = null;
     svg.addEventListener("mousedown", e => {
@@ -321,7 +408,7 @@
       if (qView) (qView = null), quadrant();
     });
 
-    // Snap to the nearest dot within reach, so small dots are easy to hit.
+    // The bubble under the pointer: inside its circle, else the nearest within reach.
     svg.addEventListener("mousemove", e => {
       const m = toSvg(e.clientX, e.clientY);
       if (drag) {
@@ -336,10 +423,10 @@
           return;
         }
       }
-      let best = -1, bestD = 22 * 22;
+      let best = -1, bestD = Infinity;
       pts.forEach((p, i) => {
-        const d = (p.cx - m.x) ** 2 + (p.cy - m.y) ** 2;
-        if (d < bestD) (bestD = d), (best = i);
+        const d = Math.hypot(p.cx - m.x, p.cy - m.y) - p.r;
+        if (d < 14 && d < bestD) (bestD = d), (best = i);
       });
       show(best);
       svg.style.cursor = best >= 0 ? "pointer" : "crosshair";
@@ -347,16 +434,16 @@
     svg.addEventListener("mouseleave", () => show(-1));
     svg.addEventListener("click", e => {
       if (e.detail > 1) return; // part of a double-click
-      if (active >= 0) go(`#session/${pts[active].id}`);
+      if (active >= 0) open(pts[active]);
     });
     svg.style.cursor = "crosshair";
-    circles.forEach((c, i) => {
+    nodes.forEach((c, i) => {
       c.addEventListener("focus", () => show(i));
       c.addEventListener("blur", () => show(-1));
       c.addEventListener("keydown", e => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          go(`#session/${pts[i].id}`);
+          open(pts[i]);
         }
       });
     });
@@ -460,13 +547,19 @@
   }
 
   function graph(c) {
-    const W = 760, H = 520, cx = W / 2, cy = H / 2;
+    const W = Math.max(560, Math.round($("#graph").clientWidth) || 820);
+    const H = Math.round(Math.min(640, Math.max(460, W * 0.6)));
+    const cx = W / 2, cy = H / 2;
+    // Sessions on an inner ring (room for their labels outside it), shared
+    // tickets/files/branches on an outer ring.
+    const rx1 = Math.min(W * 0.27, W / 2 - 190), ry1 = H * 0.31;
+    const rx2 = W / 2 - 95, ry2 = H / 2 - 24;
     const ids = c.sessions.slice(-18);
     const n = ids.length;
     const pos = new Map();
     ids.forEach((id, i) => {
       const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
-      pos.set(id, { x: cx + 205 * Math.cos(a), y: cy + 160 * Math.sin(a), a });
+      pos.set(id, { x: cx + rx1 * Math.cos(a), y: cy + ry1 * Math.sin(a), a });
     });
 
     // Entities sit on an outer ring near the sessions they connect.
@@ -482,8 +575,8 @@
       .sort((p, q) => p.a - q.a);
     for (let i = 1; i < ents.length; i++) if (ents[i].a - ents[i - 1].a < 0.42) ents[i].a = ents[i - 1].a + 0.42;
     ents.forEach(e => {
-      e.x = cx + 330 * Math.cos(e.a);
-      e.y = cy + 235 * Math.sin(e.a);
+      e.x = cx + rx2 * Math.cos(e.a);
+      e.y = cy + ry2 * Math.sin(e.a);
     });
 
     const lines = [];
@@ -540,7 +633,7 @@
     const title = cut(c.name, 26);
     const cw = Math.max(120, title.length * 7.4 + 34);
     $("#graph").innerHTML = `
-      <svg viewBox="-90 -10 ${W + 180} ${H + 20}" class="w-full h-auto max-h-[600px]" role="img" aria-label="Sessions and shared tickets, branches and files in this idea">
+      <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" class="block max-w-full h-auto" role="img" aria-label="Sessions and shared tickets, branches and files in this idea">
         ${lines.join("")}
         ${entNodes}
         <g transform="translate(${cx},${cy})"><rect x="${-cw / 2}" y="-19" width="${cw}" height="38" rx="19" fill="${C.crail}"></rect>
@@ -1107,6 +1200,21 @@
     if (!location.hash.startsWith("#graph")) go("#graph");
     else clusterList();
   });
+
+  // Charts are drawn at their container's width: redraw when it changes.
+  function onResize(el, draw) {
+    let last = el.clientWidth;
+    let timer = null;
+    new ResizeObserver(() => {
+      const w = el.clientWidth;
+      if (!w || Math.abs(w - last) < 8) return;
+      last = w;
+      clearTimeout(timer);
+      timer = setTimeout(draw, 120);
+    }).observe(el);
+  }
+  onResize($("#quadrant"), () => quadrant());
+  onResize($("#graph"), () => current.cluster && graph(clusters.get(current.cluster)));
 
   kpis();
   quadrant();

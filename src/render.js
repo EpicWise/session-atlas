@@ -88,20 +88,20 @@ function render(model, { css, archive, token = null }) {
       <section id="kpis" aria-label="Key numbers" class="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3"></section>
 
       <div class="flex flex-wrap gap-[18px] items-stretch">
-        <section aria-label="Effort vs outcome" class="card flex-[999_1_560px] min-w-0 px-5 py-[18px] flex flex-col gap-3.5">
-          <div class="flex flex-wrap justify-between items-baseline gap-2">
-            <div class="flex flex-wrap items-baseline gap-2.5">
-              <h2 class="m-0 text-base font-semibold">Effort vs. outcome</h2>
-              <span class="eyebrow">tokens × (files + 3·commits + 5·PRs) · last 30 days · log scales</span>
+        <section aria-label="Token yield" class="card flex-[999_1_560px] min-w-0 px-5 py-[18px] flex flex-col gap-3.5">
+          <div class="flex flex-wrap justify-between items-start gap-2">
+            <div class="flex flex-col gap-1">
+              <h2 class="m-0 text-base font-semibold">Token yield</h2>
+              <span class="eyebrow">useful work ÷ estimated cost · ideas all-time, sessions last 30 days</span>
             </div>
-            <div class="flex flex-wrap items-center gap-2"><span id="trapCount" class="chip bg-crail-50 text-crail-700"></span><div id="quadZoom" class="flex items-center gap-2"></div>${helpButton("quadrant")}</div>
+            <div class="flex flex-wrap items-center gap-2"><span id="trapCount" class="chip bg-crail-50 text-crail-700"></span><div id="quadZoom" class="flex flex-wrap items-center gap-2"></div>${helpButton("quadrant")}</div>
           </div>
-          <div id="quadrant" class="flex-1 flex items-center"></div>
-          <div class="flex flex-wrap gap-4 text-xs text-muted">
-            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-ink"></span>In an idea cluster</span>
-            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-cloudy"></span>Standalone</span>
-            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-crail"></span>Trap: 2× median tokens, below-median outcome</span>
-            <span>Dot size = subagents. Hover a dot for details, click to read it. Drag a box to zoom in, pinch or ⌘-scroll to zoom, double-click to reset.</span>
+          <div id="quadrant" class="w-full"></div>
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted">
+            <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full border-2 border-ink bg-ink/15"></span>High-yield</span>
+            <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full border-2 border-cloudy bg-cloudy/20"></span>Exploratory / mixed</span>
+            <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full border-2 border-crail bg-crail/15"></span>Low-yield</span>
+            <span>Bubble size = spend. Hover for details, click to open. Drag a box to zoom, pinch or ⌘-scroll, double-click to reset.</span>
           </div>
         </section>
 
@@ -130,8 +130,8 @@ function render(model, { css, archive, token = null }) {
         </section>
 
         <section aria-label="Decision log" class="card flex-[1_1_360px] min-w-0 px-5 py-[18px] flex flex-col gap-3">
-          <div class="flex flex-wrap justify-between items-baseline gap-2">
-            <div class="flex flex-wrap items-baseline gap-2.5">
+          <div class="flex justify-between items-start gap-2">
+            <div class="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
               <h2 class="m-0 text-base font-semibold">Decision log</h2>
               <span class="eyebrow">from *decisions*.tsv next to your projects</span>
             </div>
@@ -218,10 +218,11 @@ function render(model, { css, archive, token = null }) {
           </div>
           <div id="transcript" class="flex flex-col gap-3"></div>
           <div id="chatStream" class="hidden flex-col gap-3"></div>
-          <form id="composer" class="hidden border-t border-line-soft pt-4 mt-1 flex-col gap-2.5">
+          <!-- Pinned to the bottom of the screen while reading, so continuing is always one step away. -->
+          <form id="composer" class="hidden sticky bottom-0 z-10 -mx-5 -mb-[18px] mt-1 px-5 pt-3 pb-4 bg-white/95 backdrop-blur border-t border-line rounded-b-[14px] shadow-[0_-10px_28px_rgba(35,33,30,0.08)] flex-col gap-2">
             <div id="branchNote" class="hidden items-center justify-between gap-3 rounded-[10px] bg-crail-100 border border-dashed border-crail px-3 py-2 text-xs text-ink-soft"></div>
             <label for="chatInput" class="sr-only">Message to continue this session</label>
-            <textarea id="chatInput" rows="3" placeholder="Continue this session… (⌘↵ to send)" class="w-full rounded-[10px] border border-line bg-white p-3 text-sm leading-relaxed text-ink placeholder:text-muted focus:outline-none focus:border-crail resize-y"></textarea>
+            <textarea id="chatInput" rows="2" placeholder="Continue this session… (⌘↵ to send)" class="w-full rounded-[10px] border border-line bg-white p-3 text-sm leading-relaxed text-ink placeholder:text-muted focus:outline-none focus:border-crail resize-y"></textarea>
             <div class="flex flex-wrap items-center gap-3">
               <label class="flex items-center gap-1.5 text-xs text-ink-soft min-h-[32px] cursor-pointer"><input id="chatFork" type="checkbox" class="accent-crail"> Send to a copy (fork)</label>
               <span id="chatHint" class="text-xs text-muted"></span>

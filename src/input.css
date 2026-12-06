@@ -10,6 +10,6 @@
   .btn { @apply inline-flex items-center justify-center rounded-lg px-3 min-h-[36px] text-xs font-semibold transition-colors; }
 }
 
-/* Effort chart: fade the other dots while one is hovered. */
-.q-hover [data-dots] circle { opacity: 0.3; transition: opacity 120ms; }
-.q-hover [data-dots] circle.q-on { opacity: 1; }
+/* Yield chart: fade the other bubbles while one is hovered. */
+.q-hover [data-dots] > g { opacity: 0.25; transition: opacity 120ms; }
+.q-hover [data-dots] > g.q-on { opacity: 1; }

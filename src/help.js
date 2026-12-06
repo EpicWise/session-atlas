@@ -8,21 +8,26 @@ const h = t => `<span class="block text-[11px] font-mono tracking-[0.06em] text-
 
 const HELP = {
   quadrant: {
-    title: "Effort vs. outcome",
+    title: "Token yield",
     body: `
-      <p class="m-0">Each dot is a session active in the last 30 days. It shows how much a session cost next to how much it produced.</p>
+      <p class="m-0">Which work returns the most for what it costs. Each bubble is an idea (all time) or a session (last 30 days).</p>
       ${h("HOW IT'S COMPUTED")}
       ${li([
-        "<b>Across (effort):</b> tokens used by the session and all its subagents (input + cache writes + output; cache reads aren't counted). Log scale.",
-        "<b>Up (outcome):</b> files edited + 3 × commits + 5 × PRs. Files come from Edit/Write calls, commits from <code>git commit</code> runs, PRs from the PR links Claude Code records. Log scale.",
-        "The dashed lines are the medians, which split the chart into four quadrants.",
-        "<b>Trap</b> (Crail): at least 2× the median tokens with a below-median outcome.",
-        "Dot size = number of subagents. Dark = part of an idea, grey = standalone.",
+        "<b>Across: estimated cost.</b> Every response's tokens, counted once, priced per model at Anthropic API rates: input, cache writes (1.25× or 2× input), cache reads and output. Subagents included. Prices can be overridden in <code>~/.session-atlas/pricing.json</code>. On a subscription plan this is the equivalent API cost, not your bill.",
+        "<b>Useful work units:</b> file edited 1, commit 3, PR opened 5, PR merged +5. Merges are checked on GitHub through your <code>gh</code> login.",
+        "<b>Up: yield</b> = work ÷ cost. Without a value, <b>1 = your median</b> for productive work, so above the line beats your typical return per dollar. Enter what one unit is worth (\"1 unit = $\") to make the line a real break-even.",
+        "<b>Bubble size</b> = spend. The dashed vertical line is the median cost.",
+      ])}
+      ${h("COLOURS")}
+      ${li([
+        "<b>High-yield</b> (dark): at or above the line.",
+        "<b>Exploratory / mixed</b> (grey): research, planning or writing, meaning mostly reading or no code output, so it isn't judged on code. No output that cost over twice the median counts as low-yield instead.",
+        "<b>Low-yield</b> (Crail): below the line. <b>Route cheaper?</b> appears when most of a low-yield spend ran on Opus/Fable-tier models.",
       ])}
       ${h("EXPLORING")}
-      <p class="m-0">Hover a dot for its numbers, click to read it. Drag a box to zoom into an area, pinch (or ⌘-scroll) to zoom around the pointer, and double-click or Reset to see everything again.</p>
+      <p class="m-0">Hover a bubble for its numbers, click to open it. Drag a box to zoom, pinch or ⌘-scroll to zoom around the pointer, double-click or Reset to see everything.</p>
       ${h("KEEP IN MIND")}
-      <p class="m-0">It counts output, not quality. Research and planning sessions score low here by design.</p>`,
+      <p class="m-0">Work units count output, not its value. Non-code work (posts, research) has no units, which is why it's grey rather than red.</p>`,
   },
   resume: {
     title: "Resume these",

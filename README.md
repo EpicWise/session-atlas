@@ -33,7 +33,11 @@ Options: `--projects <dir>` (default `~/.claude/projects`), `--out <file>`, `--a
   It picks up `*decisions*.tsv` logs next to your projects.
 - `src/graph.js` builds a [graphology](https://graphology.github.io/) graph of sessions ↔ tickets, branches, files, PRs and title words.
   It weights each shared entity by rarity, projects the graph onto sessions, and runs Louvain to find idea clusters.
-  It also computes the resume queue, effort-vs-outcome chart and stages.
+  It also computes the resume queue, idea stages and token yield.
+- **Token yield** (`src/pricing.js`, `src/github.js`): each response's tokens are counted once and priced per model at
+  Anthropic API rates (override in `~/.session-atlas/pricing.json`). Useful work is files edited + commits + PRs, with
+  merges checked through your `gh` login (cached an hour; skip with `--no-gh`). Yield = work ÷ cost, relative to your
+  median, or a real break-even if you set what one unit of work is worth.
 - `src/render.js` + `src/client.js` write one self-contained HTML file styled with Tailwind (palette: Crail, Cloudy, Pampas, White).
 - `src/transcript.js` + `src/server.js` read a conversation on demand (prompts, replies, tool calls with results,
   subagents linked to the call that spawned them) and stream a "changed" event while a session is still being written.

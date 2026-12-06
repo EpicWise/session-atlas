@@ -11,6 +11,7 @@ const { execFileSync } = require("child_process");
 const { scan } = require("../src/scan");
 const { build } = require("../src/graph");
 const { render } = require("../src/render");
+const { mergedPrs } = require("../src/github");
 
 const args = process.argv.slice(2);
 const flag = name => args.includes(`--${name}`);
@@ -80,7 +81,13 @@ function buildModel() {
   }
   const data = scan(source);
   console.log(`Scanned ${data.sessions.length} sessions, ${data.decisions.length} decisions (${Date.now() - t0} ms)`);
-  const model = build(data);
+  let merged = new Set();
+  if (!flag("no-gh")) {
+    const m = mergedPrs(data.sessions);
+    merged = m.merged;
+    console.log(`Merged PRs: ${m.merged.size} known across ${m.reposChecked}/${m.reposTotal} repos (via gh)`);
+  }
+  const model = build(data, { merged });
   console.log(`Graph: ${model.graph.nodes} nodes, ${model.graph.edges} edges → ${model.clusters.length} idea clusters`);
   return { model, archived };
 }

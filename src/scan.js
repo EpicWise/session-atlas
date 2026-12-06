@@ -129,10 +129,14 @@ function fileKey(file, cwd) {
 
 // --- session parsing ---------------------------------------------------------
 
+// Tools that only look things up; a session made mostly of these is research.
+const READ_TOOLS = /^(Read|Grep|Glob|LS|NotebookRead|WebFetch|WebSearch|ToolSearch|TaskOutput)$|^mcp__.*(get|list|search|read|fetch|query|view)/i;
+
 function newAcc() {
   return {
-    tokens: 0,
-    outputTokens: 0,
+    usage: new Map(), // API message id -> { u, model }
+    toolCalls: 0,
+    readCalls: 0,
     spawns: 0,
     edits: new Map(),
     commits: 0,
@@ -145,6 +149,8 @@ function absorbTools(record, acc, cwd) {
   for (const b of blocks(record)) {
     if (b.type !== "tool_use") continue;
     const input = b.input || {};
+    acc.toolCalls++;
+    if (READ_TOOLS.test(b.name)) acc.readCalls++;
     if (EDIT_TOOLS.has(b.name)) {
       const key = fileKey(input.file_path || input.notebook_path, cwd);
       if (key) acc.edits.set(key, (acc.edits.get(key) || 0) + 1);
@@ -157,11 +163,43 @@ function absorbTools(record, acc, cwd) {
       if (/\bgh\s+pr\s+merge\b/.test(cmd)) acc.prsMerged++;
     }
   }
+  // One API response is written as several records that repeat its usage:
+  // count each response once, keeping its final (largest) output count.
   const u = record.message?.usage;
   if (u && record.type === "assistant") {
-    acc.tokens += (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0);
-    acc.outputTokens += u.output_tokens || 0;
+    const id = record.message.id || record.requestId || record.uuid;
+    const prev = acc.usage.get(id);
+    if (!prev || (u.output_tokens || 0) >= (prev.u.output_tokens || 0)) acc.usage.set(id, { u, model: record.message.model });
   }
+}
+
+// Token totals per model, split the way prices are: input, cache writes
+// (5 minute / 1 hour), cache reads, output.
+function usageByModel(acc) {
+  const by = {};
+  for (const { u, model } of acc.usage.values()) {
+    if (!model || model.startsWith("<")) continue;
+    const m = (by[model] ||= { input: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, output: 0 });
+    const cc = u.cache_creation || {};
+    const w1h = cc.ephemeral_1h_input_tokens || 0;
+    const w5m = cc.ephemeral_5m_input_tokens ?? Math.max(0, (u.cache_creation_input_tokens || 0) - w1h);
+    m.input += u.input_tokens || 0;
+    m.cacheWrite5m += w5m;
+    m.cacheWrite1h += w1h;
+    m.cacheRead += u.cache_read_input_tokens || 0;
+    m.output += u.output_tokens || 0;
+  }
+  return by;
+}
+
+function totals(acc) {
+  const byModel = usageByModel(acc);
+  let tokens = 0, outputTokens = 0;
+  for (const m of Object.values(byModel)) {
+    tokens += m.input + m.cacheWrite5m + m.cacheWrite1h + m.output;
+    outputTokens += m.output;
+  }
+  return { tokens, outputTokens, byModel };
 }
 
 function ticketsIn(text, into) {
@@ -280,8 +318,9 @@ function parseSession(file) {
     spawnedFromBackground: s.spawnedFromBackground,
     subagents,
     spawns: acc.spawns,
-    tokens: acc.tokens,
-    outputTokens: acc.outputTokens,
+    ...totals(acc),
+    toolCalls: acc.toolCalls,
+    readCalls: acc.readCalls,
     edits: Object.fromEntries(acc.edits),
     commits: acc.commits,
     prsCreated: acc.prsCreated,

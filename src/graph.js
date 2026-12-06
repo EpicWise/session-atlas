@@ -4,6 +4,7 @@
 
 const Graph = require("graphology");
 const louvain = require("graphology-communities-louvain");
+const { costOf } = require("./pricing");
 
 const DAY = 86400000;
 
@@ -41,7 +42,7 @@ function humanBranch(b) {
     .trim();
 }
 
-function build({ sessions, decisions }, { now = Date.now() } = {}) {
+function build({ sessions, decisions }, { now = Date.now(), merged = new Set() } = {}) {
   const N = sessions.length;
   const byId = new Map(sessions.map(s => [s.id, s]));
   const g = new Graph({ multi: false, type: "undirected" });
@@ -253,21 +254,71 @@ function build({ sessions, decisions }, { now = Date.now() } = {}) {
       reasons: signals.sort((a, b) => b.w - a.w).map(x => x.label),
     }));
 
-  // 7. Effort vs outcome (last 30 days).
-  const recent = sessions.filter(s => age(s.last, now) <= 30 && s.tokens > 0);
-  const outcome = s => Object.keys(s.edits).length + 3 * s.commits + 5 * s.prs.length;
+  // 7. Token yield: useful work per dollar, for ideas and for recent sessions.
   const median = xs => {
     const v = [...xs].sort((a, b) => a - b);
     return v.length ? v[Math.floor(v.length / 2)] : 0;
   };
-  const xMid = median(recent.map(s => s.tokens));
-  const yMid = Math.max(1, median(recent.map(outcome)));
-  const quadrant = recent.map(s => ({
-    id: s.id,
-    x: s.tokens,
-    y: outcome(s),
-    trap: s.tokens >= xMid * 2 && outcome(s) < yMid,
-  }));
+  const per = new Map();
+  for (const s of sessions) {
+    const c = costOf(s.byModel);
+    const prsMerged = s.prs.filter(p => merged.has(p.url)).length;
+    const files = Object.keys(s.edits).length;
+    // Useful work units: file edited 1, commit 3, PR opened 5, PR merged +5.
+    const work = files + 3 * s.commits + 5 * s.prs.length + 5 * prsMerged;
+    // Research and planning: nothing produced, and mostly reading or talking.
+    const exploratory = !files && !s.commits && !s.prs.length && (s.readCalls >= 0.5 * s.toolCalls || s.toolCalls < 3);
+    per.set(s.id, { cost: c.usd, topTierShare: c.topTierShare, unpriced: c.unpriced, estimated: c.estimated, work, files, prsMerged, exploratory });
+  }
+
+  const item = (id, kind, label, list) => {
+    const parts = list.map(s => ({ s, p: per.get(s.id) }));
+    const cost = parts.reduce((n, x) => n + x.p.cost, 0);
+    const work = parts.reduce((n, x) => n + x.p.work, 0);
+    const exploreCost = parts.filter(x => x.p.exploratory).reduce((n, x) => n + x.p.cost, 0);
+    const topTier = parts.reduce((n, x) => n + x.p.cost * x.p.topTierShare, 0);
+    return {
+      id,
+      kind,
+      label,
+      sessions: list.length,
+      cost,
+      work,
+      files: parts.reduce((n, x) => n + x.p.files, 0),
+      commits: list.reduce((n, s) => n + s.commits, 0),
+      prs: list.reduce((n, s) => n + s.prs.length, 0),
+      prsMerged: parts.reduce((n, x) => n + x.p.prsMerged, 0),
+      exploratory: cost ? exploreCost / cost >= 0.6 : parts.every(x => x.p.exploratory),
+      topTierShare: cost ? topTier / cost : 0,
+      last: list.reduce((m, s) => (s.last > m ? s.last : m), ""),
+    };
+  };
+  const classify = items => {
+    const priced = items.filter(i => i.cost > 0.01);
+    // Yield 1 = your own median for productive work, so above the line means
+    // better than your typical return per dollar.
+    const base = median(priced.filter(i => i.work > 0 && !i.exploratory).map(i => i.work / i.cost)) || 1;
+    const costMid = median(priced.map(i => i.cost));
+    return {
+      base,
+      costMid,
+      items: priced.map(i => {
+        const rel = i.work / i.cost / base;
+        // No output is exploratory (research, writing, questions) unless it cost
+        // more than twice the typical item: that is the expensive dead end.
+        const noOutput = !i.files && !i.commits && !i.prs;
+        const cls = i.exploratory || (noOutput && i.cost < 2 * costMid) ? "explore" : rel >= 1 ? "high" : "low";
+        return { ...i, rel, cls, routeCheaper: cls === "low" && rel < 0.5 && i.topTierShare >= 0.7 && i.cost >= 5 };
+      }),
+    };
+  };
+  const yieldData = {
+    ideas: classify(clusters.map(c => item(c.id, "idea", c.name, c.sessions.map(id => byId.get(id))))),
+    sessions: classify(sessions.filter(s => age(s.last, now) <= 30).map(s => item(s.id, "session", s.title, [s]))),
+    unpriced: [...new Set([...per.values()].flatMap(p => p.unpriced))],
+    estimated: [...new Set([...per.values()].flatMap(p => p.estimated))],
+    mergedKnown: merged.size > 0,
+  };
 
   // 8. Headline numbers.
   const week = sessions.filter(s => age(s.last, now) <= 7);
@@ -277,6 +328,9 @@ function build({ sessions, decisions }, { now = Date.now() } = {}) {
     sessions7: week.length,
     tokens: sum(sessions, s => s.tokens),
     tokens7: sum(week, s => s.tokens),
+    spend: sum(sessions, s => per.get(s.id).cost),
+    spend7: sum(week, s => per.get(s.id).cost),
+    merged7: sum(week, s => per.get(s.id).prsMerged),
     subagents: sum(sessions, s => s.subagents),
     subagents7: sum(week, s => s.subagents),
     repos7: new Set(week.map(s => s.repo)).size,
@@ -311,6 +365,10 @@ function build({ sessions, decisions }, { now = Date.now() } = {}) {
     lastAssistant: s.lastAssistant,
     lastSpeaker: s.lastSpeaker,
     file: s.file,
+    cost: per.get(s.id).cost,
+    work: per.get(s.id).work,
+    prsMerged: per.get(s.id).prsMerged,
+    exploratory: per.get(s.id).exploratory,
     spawnedFrom: s.spawnedFrom || null,
     cluster: clusterOf.get(s.id) || null,
     why: reasonsFor(s),
@@ -322,7 +380,7 @@ function build({ sessions, decisions }, { now = Date.now() } = {}) {
     sessions: sessionsOut,
     clusters,
     resume,
-    quadrant: { points: quadrant, xMid, yMid },
+    yield: yieldData,
     decisions,
     noise: noise.sort((a, b) => b.df - a.df).slice(0, 6),
     graph: { nodes: g.order, edges: g.size, projectionEdges: proj.size },
