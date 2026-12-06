@@ -343,4 +343,4 @@ function serve({ model, html, port = 4317, projectsDir, onRebuild, onRestart, te
   return server;
 }
 
-module.exports = { serve };
+module.exports = { serve, searchText };

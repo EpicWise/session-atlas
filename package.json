@@ -18,7 +18,8 @@
   "scripts": {
     "build:css": "tailwindcss -i src/input.css -o dist/atlas.css --minify",
     "build": "npm run build:css && node bin/atlas.js",
-    "release:dry": "semantic-release --dry-run --no-ci"
+    "release:dry": "semantic-release --dry-run --no-ci",
+    "test": "node --test \"test/*.test.js\""
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.330",
