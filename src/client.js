@@ -1,0 +1,892 @@
+/* Session Atlas client. Runs in the generated page; reads window.ATLAS. */
+(function () {
+  const A = window.ATLAS;
+  const C = { crail: "#C15F3C", crail50: "#F6E7E0", cloudy: "#B1ADA1", pampas: "#F4F3EE", ink: "#23211E", muted: "#6E6A60", line: "#E4E1D8", white: "#FFFFFF" };
+  const sessions = new Map(A.sessions.map(s => [s.id, s]));
+  const clusters = new Map(A.clusters.map(c => [c.id, c]));
+  const $ = sel => document.querySelector(sel);
+
+  // --- formatting ------------------------------------------------------------
+  const esc = v => String(v ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+  const num = n => (n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : String(n));
+  const when = ts => {
+    if (!ts) return "";
+    const d = new Date(ts);
+    const days = (Date.now() - d) / 864e5;
+    const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+    if (days < 1 && d.getDate() === new Date().getDate()) return `today ${time}`;
+    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " " + time;
+  };
+  const day = ts => (ts ? new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "");
+  const cut = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + "…" : s || "");
+  // Previews are one line of text: drop markdown markers.
+  const plain = s => String(s || "").replace(/[*_`#>]+/g, "").replace(/\s+/g, " ").trim();
+  const resumeCmd = s => (s.cwd ? `cd "${s.cwd}" && claude --resume ${s.id}` : `claude --resume ${s.id}`);
+
+  // --- shared bits -------------------------------------------------------------
+  const STAGES = [
+    ["exploring", "Exploring"],
+    ["building", "Building"],
+    ["review", "In review"],
+    ["shipped", "Shipped"],
+    ["cooling", "Cooling"],
+  ];
+
+  function copyButton(text, label = "Copy resume", dark = true) {
+    const cls = dark ? "btn bg-ink text-white hover:bg-black" : "btn border border-line bg-white text-ink hover:bg-pampas-50";
+    return `<button type="button" class="${cls}" data-copy="${esc(text)}">${label}</button>`;
+  }
+
+  // "?" explanations: one open at a time; outside click or Escape closes.
+  function closeHelp(except) {
+    document.querySelectorAll("[data-help]").forEach(h => {
+      if (h === except) return;
+      h.querySelector("[data-help-toggle]").setAttribute("aria-expanded", "false");
+      h.querySelector("[role=dialog]").classList.add("hidden");
+      h.querySelector("[role=dialog]").classList.remove("flex");
+    });
+  }
+  document.addEventListener("click", e => {
+    const toggle = e.target.closest("[data-help-toggle]");
+    const box = e.target.closest("[data-help]");
+    if (toggle) {
+      const panel = box.querySelector("[role=dialog]");
+      const opening = panel.classList.contains("hidden");
+      closeHelp(box);
+      toggle.setAttribute("aria-expanded", String(opening));
+      panel.classList.toggle("hidden", !opening);
+      panel.classList.toggle("flex", opening);
+    } else if (!box) closeHelp();
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape") closeHelp();
+  });
+
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-copy]");
+    if (!b) return;
+    navigator.clipboard?.writeText(b.dataset.copy).then(() => {
+      const old = b.textContent;
+      b.textContent = "Copied";
+      setTimeout(() => (b.textContent = old), 1200);
+    });
+  });
+
+  // --- overview ------------------------------------------------------------------
+  function kpis() {
+    const k = A.kpis;
+    const tile = (label, value, sub, dark) =>
+      dark
+        ? `<div class="rounded-[12px] bg-ink px-4 py-3.5 flex flex-col gap-1.5"><span class="font-mono text-[11px] text-cloudy">${label}</span><span class="text-3xl font-semibold tracking-tight text-white">${value}</span><span class="text-xs text-[#E9A88E]">${sub}</span></div>`
+        : `<div class="card rounded-[12px] px-4 py-3.5 flex flex-col gap-1.5"><span class="eyebrow">${label}</span><span class="text-3xl font-semibold tracking-tight">${value}</span><span class="text-xs text-muted">${sub}</span></div>`;
+    $("#kpis").innerHTML = [
+      tile("Sessions · 7d", k.sessions7, `of ${k.sessions} all-time`),
+      tile("Tokens · 7d", num(k.tokens7), `${num(k.tokens)} all-time`),
+      tile("Subagents · 7d", k.subagents7, `${k.subagents} all-time`),
+      tile("Projects · 7d", k.repos7, k.topRepo7 ? `most: ${esc(cut(k.topRepo7, 22))}` : "—"),
+      tile("PRs · 7d", k.prs7, `${k.commits7} commits`),
+      tile("Open decisions", k.openDecisions, `${k.clusters} idea clusters`, true),
+    ].join("");
+  }
+
+  function quadrant() {
+    const { points, xMid, yMid } = A.quadrant;
+    const W = 760, H = 340, P = { l: 44, r: 16, t: 16, b: 30 };
+    const lx = v => Math.log10(Math.max(v, 1e4));
+    const ly = v => Math.log10(v + 1);
+    const xs = points.map(p => lx(p.x)), ys = points.map(p => ly(p.y));
+    const x0 = Math.min(...xs, 4), x1 = Math.max(...xs, 6), y1 = Math.max(...ys, 1);
+    const sx = v => P.l + ((lx(v) - x0) / (x1 - x0)) * (W - P.l - P.r);
+    const sy = v => H - P.b - (ly(v) / y1) * (H - P.t - P.b);
+    const mx = sx(xMid), my = sy(yMid);
+    const traps = points.filter(p => p.trap).length;
+    $("#trapCount").textContent = traps ? `${traps} trap session${traps > 1 ? "s" : ""}` : "no traps";
+
+    const label = (x, y, t, anchor, color = C.muted) => `<text x="${x}" y="${y}" text-anchor="${anchor}" font-family="ui-monospace, monospace" font-size="11" fill="${color}">${t}</text>`;
+    const ticks = [1e5, 1e6, 1e7, 1e8].filter(v => lx(v) >= x0 && lx(v) <= x1);
+    const dots = points
+      .map(p => {
+        const s = sessions.get(p.id);
+        const r = 4 + Math.min(8, Math.sqrt(s.subagents + 1) * 1.6);
+        const fill = p.trap ? C.crail : s.cluster ? C.ink : C.cloudy;
+        return `<circle cx="${sx(p.x).toFixed(1)}" cy="${sy(p.y).toFixed(1)}" r="${r.toFixed(1)}" fill="${fill}" fill-opacity="${p.trap ? 1 : 0.85}" stroke="${C.white}" stroke-width="1.5" class="cursor-pointer" data-session="${p.id}"><title>${esc(s.title)} · ${num(p.x)} tokens · ${s.edits} files, ${s.commits} commits, ${s.prs.length} PRs</title></circle>`;
+      })
+      .join("");
+    $("#quadrant").innerHTML = `
+      <svg viewBox="0 0 ${W} ${H}" class="w-full h-auto max-h-[400px]" role="img" aria-label="Sessions by tokens used and work shipped">
+        <rect x="${mx}" y="${my}" width="${W - P.r - mx}" height="${H - P.b - my}" fill="#FBF2EE"></rect>
+        <line x1="${P.l}" y1="${H - P.b}" x2="${W - P.r}" y2="${H - P.b}" stroke="${C.line}"></line>
+        <line x1="${P.l}" y1="${P.t}" x2="${P.l}" y2="${H - P.b}" stroke="${C.line}"></line>
+        <line x1="${mx}" y1="${P.t}" x2="${mx}" y2="${H - P.b}" stroke="#D9D5CB" stroke-dasharray="4 4"></line>
+        <line x1="${P.l}" y1="${my}" x2="${W - P.r}" y2="${my}" stroke="#D9D5CB" stroke-dasharray="4 4"></line>
+        ${label(P.l + 8, P.t + 12, "Q2 · High leverage", "start")}
+        ${label(W - P.r - 8, P.t + 12, "Q1 · Heavy &amp; shipped", "end")}
+        ${label(P.l + 8, H - P.b - 8, "Q3 · Quick checks", "start")}
+        ${label(W - P.r - 8, H - P.b - 8, "Q4 · Trap: heavy, little shipped", "end", "#9E4A2D")}
+        ${ticks.map(v => label(sx(v), H - 10, num(v), "middle")).join("")}
+        ${label(P.l - 6, P.t + 8, "more", "end")}
+        ${label(P.l - 6, H - P.b, "less", "end")}
+        ${dots}
+      </svg>`;
+    $("#quadrant").addEventListener("click", e => {
+      const id = e.target.getAttribute?.("data-session");
+      if (!id) return;
+      const s = sessions.get(id);
+      go(`#session/${id}`);
+    });
+  }
+
+  function resume() {
+    const rows = A.resume.slice(0, 4).map(r => {
+      const s = sessions.get(r.id);
+      const [top, ...rest] = r.reasons;
+      const branch = s.branches[s.branches.length - 1];
+      return `
+        <article class="border-t border-line-soft pt-3 flex flex-col gap-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex flex-wrap gap-1.5">
+              <span class="chip bg-crail-50 text-crail-700">${esc(top)}</span>
+              ${rest.map(x => `<span class="chip bg-line-soft text-ink-soft">${esc(x)}</span>`).join("")}
+            </div>
+            <span class="font-mono text-[11px] text-muted whitespace-nowrap">${when(s.last)}</span>
+          </div>
+          <div class="text-sm font-semibold leading-snug">${esc(s.title)}</div>
+          <div class="font-mono text-[11px] text-muted break-words">${esc([s.repo, branch, `${num(s.tokens)} tokens`, s.subagents ? `${s.subagents} subagents` : ""].filter(Boolean).join(" · "))}</div>
+          <div class="text-xs text-ink-soft leading-relaxed">${esc(cut(plain(s.lastSpeaker === "user" ? "You: " + s.lastPrompt : s.lastAssistant || s.lastPrompt), 110))}</div>
+          <div class="flex items-center gap-2 pt-1">
+            ${copyButton(resumeCmd(s))}
+            <a href="#session/${s.id}" class="btn border border-line bg-white text-ink hover:bg-pampas-50">Read</a>
+            ${s.cluster ? `<a href="#graph/${s.cluster}/${s.id}" class="ml-auto text-xs font-medium text-crail hover:text-crail-700">In graph →</a>` : ""}
+          </div>
+        </article>`;
+    });
+    $("#resumeCount").textContent = `${A.resume.length} worth picking up`;
+    $("#resume").innerHTML = rows.join("") || `<p class="text-sm text-muted">Nothing unfinished in the last 14 days.</p>`;
+  }
+
+  function pipeline() {
+    $("#pipeline").innerHTML = STAGES.map(([key, name]) => {
+      const list = A.clusters.filter(c => c.stage === key);
+      const cards = list
+        .slice(0, 4)
+        .map((c, i) => {
+          const dark = key === "review" || (key === "building" && i === 0);
+          return `<a href="#graph/${c.id}" class="${dark ? "bg-ink text-white" : "bg-white text-ink border border-line"} rounded-[10px] px-3 py-2.5 flex flex-col gap-1 hover:border-crail transition-colors">
+            <span class="text-[13px] font-semibold leading-snug">${esc(cut(c.name, 60))}</span>
+            <span class="text-xs leading-snug opacity-75">${c.sessions.length} sessions · ${esc(cut(c.repos.slice(0, 2).join(", "), 40))}</span>
+            <span class="font-mono text-[10px] opacity-70">${esc(c.tickets.slice(0, 3).join(" · ") || "no tickets")} · ${day(c.last)}</span>
+          </a>`;
+        })
+        .join("");
+      return `<div class="flex flex-col gap-2.5 rounded-[12px] bg-pampas-50 p-3">
+        <div class="flex items-center justify-between"><span class="eyebrow uppercase">${name}</span><span class="font-mono text-[11px] text-muted">${list.length}</span></div>
+        ${cards || `<span class="text-xs text-muted">—</span>`}
+        ${list.length > 4 ? `<span class="text-xs text-muted">+${list.length - 4} more</span>` : ""}
+      </div>`;
+    }).join("");
+  }
+
+  function decisions() {
+    const open = A.decisions.filter(d => d.open);
+    const list = (open.length ? open : A.decisions).slice(-4).reverse();
+    $("#decisions").innerHTML =
+      list
+        .map(
+          d => `<article class="border border-line-soft rounded-[10px] px-3 py-2.5 flex flex-col gap-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="chip ${d.open ? "bg-crail-50 text-crail-700" : "bg-line-soft text-ink-soft"}">${d.open ? "Open" : esc(cut(d.result || "Recorded", 24))}</span>
+            <span class="font-mono text-[11px] text-muted">${when(d.ts)}</span>
+          </div>
+          <div class="text-[13px] font-medium leading-snug">${esc(cut(d.decision, 150))}</div>
+          ${d.why ? `<div class="text-xs text-muted leading-snug">${esc(cut(d.why, 90))}</div>` : ""}
+          <span class="font-mono text-[10px] text-muted">${esc(d.file.split("/").pop())} · row ${d.row}</span>
+        </article>`
+        )
+        .join("") || `<p class="text-sm text-muted">No decision logs found next to your projects. Any <code class="font-mono">*decisions*.tsv</code> with ts / decision / result columns is picked up.</p>`;
+  }
+
+  // --- graph view --------------------------------------------------------------------
+  let current = { cluster: null, session: null, entity: null, filter: "" };
+  let lastView = null;
+
+  function clusterList() {
+    const f = current.filter.toLowerCase();
+    const match = c =>
+      !f ||
+      c.name.toLowerCase().includes(f) ||
+      c.tickets.some(t => t.toLowerCase().includes(f)) ||
+      c.repos.some(r => r.toLowerCase().includes(f)) ||
+      c.sessions.some(id => sessions.get(id).title.toLowerCase().includes(f) || sessions.get(id).files.some(x => x.toLowerCase().includes(f)));
+    const list = A.clusters.filter(match);
+    $("#clusterList").innerHTML =
+      list
+        .map(c => {
+          const on = c.id === current.cluster;
+          return `<a href="#graph/${c.id}" class="flex items-center justify-between gap-2 min-h-[44px] rounded-[10px] px-2.5 py-2 ${on ? "bg-ink text-white" : "text-ink hover:bg-pampas-50"}">
+            <span class="flex flex-col gap-0.5 min-w-0">
+              <span class="text-[13px] font-semibold truncate">${esc(c.name)}</span>
+              <span class="font-mono text-[10px] opacity-75 truncate">${esc(c.tickets.slice(0, 3).join(" · ") || c.repos[0])}</span>
+            </span>
+            <span class="font-mono text-[11px] opacity-80">${c.sessions.length}</span>
+          </a>`;
+        })
+        .join("") || `<p class="text-sm text-muted px-2">No idea matches “${esc(current.filter)}”.</p>`;
+  }
+
+  function graph(c) {
+    const W = 760, H = 520, cx = W / 2, cy = H / 2;
+    const ids = c.sessions.slice(-18);
+    const n = ids.length;
+    const pos = new Map();
+    ids.forEach((id, i) => {
+      const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
+      pos.set(id, { x: cx + 205 * Math.cos(a), y: cy + 160 * Math.sin(a), a });
+    });
+
+    // Entities sit on an outer ring near the sessions they connect.
+    const ents = c.shared
+      .map(e => ({ ...e, sessions: e.sessions.filter(id => pos.has(id)) }))
+      .filter(e => e.sessions.length >= 2)
+      .slice(0, 10)
+      .map(e => {
+        const sx = e.sessions.reduce((t, id) => t + Math.cos(pos.get(id).a), 0);
+        const sy = e.sessions.reduce((t, id) => t + Math.sin(pos.get(id).a), 0);
+        return { ...e, a: Math.atan2(sy, sx) };
+      })
+      .sort((p, q) => p.a - q.a);
+    for (let i = 1; i < ents.length; i++) if (ents[i].a - ents[i - 1].a < 0.42) ents[i].a = ents[i - 1].a + 0.42;
+    ents.forEach(e => {
+      e.x = cx + 330 * Math.cos(e.a);
+      e.y = cy + 235 * Math.sin(e.a);
+    });
+
+    const lines = [];
+    ids.forEach(id => {
+      const p = pos.get(id);
+      lines.push(`<line x1="${cx}" y1="${cy}" x2="${p.x}" y2="${p.y}" stroke="${C.line}" stroke-width="1.5"></line>`);
+      const s = sessions.get(id);
+      if (s.spawnedFrom && pos.has(s.spawnedFrom)) {
+        const q = pos.get(s.spawnedFrom);
+        lines.push(`<line x1="${q.x}" y1="${q.y}" x2="${p.x}" y2="${p.y}" stroke="${C.crail}" stroke-width="1.5" stroke-dasharray="5 4"></line>`);
+      }
+    });
+    const entKey = e => `${e.kind}:${e.label}`;
+    const focusEnt = ents.find(e => entKey(e) === current.entity);
+    const inFocus = id => !focusEnt || focusEnt.sessions.includes(id);
+    ents.forEach(e =>
+      e.sessions.forEach(id => {
+        const p = pos.get(id);
+        const hot = focusEnt ? e === focusEnt : id === current.session;
+        lines.push(`<line x1="${e.x}" y1="${e.y}" x2="${p.x}" y2="${p.y}" stroke="${hot ? C.crail : C.cloudy}" stroke-opacity="${hot ? 0.9 : focusEnt ? 0.2 : 0.55}" stroke-width="${hot ? 1.75 : 1}"></line>`);
+      })
+    );
+
+    const kindFill = { ticket: C.cloudy, branch: "#D9D5CB", file: "#EFEDE6", pr: C.crail50, term: C.white };
+    const entNodes = ents
+      .map(e => {
+        const label = cut(e.kind === "file" ? e.label.split("/").pop() : e.label, 22);
+        const w = Math.max(58, label.length * 7.2 + 18);
+        const on = e === focusEnt;
+        return `<g transform="translate(${e.x},${e.y})" class="cursor-pointer group" data-entity="${esc(entKey(e))}" tabindex="0" role="button" aria-pressed="${on}" aria-label="${esc(e.kind)} ${esc(e.label)}, ${e.sessions.length} sessions"><title>${esc(e.kind)}: ${esc(e.label)} · ${e.sessions.length} sessions</title>
+          <rect x="${-w / 2}" y="-12" width="${w}" height="24" rx="6" fill="${kindFill[e.kind]}" stroke="${on ? C.crail : "#D9D5CB"}" stroke-width="${on ? 2 : 1}" class="group-hover:stroke-crail"></rect>
+          <text text-anchor="middle" y="4" font-family="ui-monospace, monospace" font-size="11.5" fill="${C.ink}">${esc(label)}</text></g>`;
+      })
+      .join("");
+
+    const sessNodes = ids
+      .map(id => {
+        const s = sessions.get(id);
+        const p = pos.get(id);
+        const sel = id === current.session;
+        const label = cut(s.title, 24);
+        const right = Math.cos(p.a) >= -0.05;
+        const w = label.length * 7.6 + 16;
+        return `<g transform="translate(${p.x},${p.y})" class="cursor-pointer group" opacity="${inFocus(id) ? 1 : 0.3}" data-node="${id}" tabindex="0" role="button" aria-pressed="${sel}" aria-label="${esc(s.title)}">
+          <rect x="${right ? -16 : -w}" y="-16" width="${w + 16}" height="34" fill="transparent"></rect>
+          <circle r="16" fill="transparent"></circle>
+          <circle r="${sel ? 10 : 7}" fill="${sel ? C.crail : C.ink}" stroke="${sel ? C.ink : C.white}" stroke-width="${sel ? 3 : 2}"></circle>
+          <text x="${right ? 13 : -13}" y="-1" text-anchor="${right ? "start" : "end"}" font-size="13" font-weight="600" fill="${C.ink}" class="group-hover:fill-crail" paint-order="stroke" stroke="${C.pampas}" stroke-width="3">${esc(label)}</text>
+          <text x="${right ? 13 : -13}" y="12" text-anchor="${right ? "start" : "end"}" font-family="ui-monospace, monospace" font-size="10" fill="${C.muted}" paint-order="stroke" stroke="${C.pampas}" stroke-width="3">${day(s.first)}${s.spawnedFrom ? " · spawned" : ""}</text>
+        </g>`;
+      })
+      .join("");
+
+    const title = cut(c.name, 26);
+    const cw = Math.max(120, title.length * 7.4 + 34);
+    $("#graph").innerHTML = `
+      <svg viewBox="-90 -10 ${W + 180} ${H + 20}" class="w-full h-auto max-h-[600px]" role="img" aria-label="Sessions and shared tickets, branches and files in this idea">
+        ${lines.join("")}
+        ${entNodes}
+        <g transform="translate(${cx},${cy})"><rect x="${-cw / 2}" y="-19" width="${cw}" height="38" rx="19" fill="${C.crail}"></rect>
+          <text text-anchor="middle" y="5" font-size="13" font-weight="600" fill="${C.white}">${esc(title)}</text></g>
+        ${sessNodes}
+      </svg>
+      ${c.sessions.length > n ? `<p class="text-xs text-muted px-1">Showing the latest ${n} of ${c.sessions.length} sessions.</p>` : ""}`;
+  }
+
+  function entityInspector(key, c) {
+    const e = c.shared.find(x => `${x.kind}:${x.label}` === key);
+    if (!e) return;
+    const rows = e.sessions
+      .map(id => sessions.get(id))
+      .sort((a, b) => String(a.first).localeCompare(String(b.first)))
+      .map(s => `<li><a href="#graph/${c.id}/${s.id}" class="flex flex-col gap-0.5 rounded-lg px-2 py-1.5 hover:bg-pampas-50"><span class="text-[13px] font-semibold text-ink">${esc(s.title)}</span><span class="font-mono text-[11px] text-muted">${when(s.first)} · ${esc(s.repo)}</span></a></li>`)
+      .join("");
+    const others = A.clusters.filter(x => x.id !== c.id && x.shared.some(y => `${y.kind}:${y.label}` === key));
+    $("#inspector").innerHTML = `
+      <span class="eyebrow">SELECTED ${esc(e.kind.toUpperCase())}</span>
+      <h2 class="m-0 text-[17px] font-semibold leading-snug font-mono break-all">${esc(e.label)}</h2>
+      <div class="font-mono text-[11px] text-muted">Links ${e.sessions.length} sessions in this idea</div>
+      <ul class="m-0 p-0 list-none flex flex-col gap-0.5 -mx-2">${rows}</ul>
+      ${others.length ? `<div class="border-t border-line-soft pt-3 flex flex-col gap-2"><span class="text-[13px] font-semibold">Also in</span><div class="flex flex-wrap gap-1.5">${others.map(x => `<a href="#graph/${x.id}" class="chip bg-white border border-line text-ink hover:border-crail">${esc(cut(x.name, 36))}</a>`).join("")}</div></div>` : ""}
+      <div class="mt-auto pt-2"><button type="button" data-clear-entity class="btn border border-line bg-white text-ink hover:bg-pampas-50">Clear selection</button></div>`;
+  }
+
+  function inspector(s, c) {
+    const branch = s.branches.map(b => `<span class="tag bg-line-soft">${esc(b)}</span>`).join("");
+    const tickets = s.tickets.map(t => `<span class="tag bg-crail-50 text-crail-700">${esc(t)}</span>`).join("");
+    const why = s.why.length
+      ? s.why.map(w => `<li>${w.kind === "spawn" ? "Spawned from another session in this idea" : `Shares ${esc(w.kind)} <span class="font-mono text-xs">${esc(cut(w.label, 40))}</span> with ${w.with} other session${w.with > 1 ? "s" : ""}`}</li>`).join("")
+      : `<li>Not clustered with other sessions.</li>`;
+    const files = s.files.slice(0, 5).map(f => `<li class="font-mono text-[11px] truncate" title="${esc(f)}">${esc(f.split(":").pop())}</li>`).join("");
+    $("#inspector").innerHTML = `
+      <span class="eyebrow">SELECTED SESSION</span>
+      <h2 class="m-0 text-[17px] font-semibold leading-snug">${esc(s.title)}</h2>
+      <div class="font-mono text-[11px] text-muted leading-relaxed">${when(s.first)} → ${when(s.last)} · ${esc(s.repo)}<br>${num(s.tokens)} tokens · ${s.subagents} subagents · ${s.prompts} prompts<br>${s.edits} files edited · ${s.commits} commits · ${s.prs.length} PRs</div>
+      ${branch || tickets ? `<div class="flex flex-wrap gap-1.5">${branch}${tickets}</div>` : ""}
+      <div class="border-t border-line-soft pt-3 flex flex-col gap-2">
+        <span class="text-[13px] font-semibold">Why it's in this idea</span>
+        <ul class="m-0 pl-4 list-disc text-[13px] leading-relaxed text-ink-soft">${why}</ul>
+      </div>
+      ${files ? `<div class="border-t border-line-soft pt-3 flex flex-col gap-2"><span class="text-[13px] font-semibold">Files edited</span><ul class="m-0 p-0 list-none flex flex-col gap-1 text-ink-soft">${files}</ul></div>` : ""}
+      <div class="border-t border-line-soft pt-3 flex flex-col gap-1.5">
+        <span class="text-[13px] font-semibold">Where it started</span>
+        <p class="m-0 text-xs text-ink-soft leading-relaxed">${esc(cut(s.firstPrompt, 220))}</p>
+      </div>
+      <div class="mt-auto flex flex-wrap gap-2 pt-2"><a href="#session/${s.id}" class="btn bg-crail text-white hover:bg-crail-700">Read transcript</a>${copyButton(resumeCmd(s))}</div>`;
+  }
+
+  function timeline(c) {
+    $("#timelineRange").textContent = `${day(c.first)} → ${day(c.last)}`;
+    $("#timeline").innerHTML = c.sessions
+      .map(id => {
+        const s = sessions.get(id);
+        const sel = id === current.session;
+        const color = sel ? "bg-crail" : s.prs.length ? "bg-ink" : "bg-cloudy";
+        return `<a href="#graph/${c.id}/${id}" class="flex flex-col gap-2 pr-3 w-[170px] shrink-0 group">
+          <span class="flex items-center"><span class="w-3 h-3 rounded-full ${color} shrink-0"></span><span class="flex-1 border-t-2 border-line"></span></span>
+          <span class="font-mono text-[11px] text-muted">${when(s.first)}</span>
+          <span class="text-[13px] font-semibold leading-snug text-ink group-hover:text-crail">${esc(cut(s.title, 60))}</span>
+          <span class="text-xs text-muted leading-snug">${[s.prs.length ? `${s.prs.length} PR${s.prs.length > 1 ? "s" : ""}` : "", s.commits ? `${s.commits} commits` : "", s.edits ? `${s.edits} files` : "", s.spawnedFrom ? "spawned" : ""].filter(Boolean).join(" · ") || `${s.prompts} prompts`}</span>
+        </a>`;
+      })
+      .join("");
+  }
+
+  function related(c) {
+    $("#related").innerHTML = c.related.length
+      ? c.related.map(id => `<a href="#graph/${id}" class="chip bg-white border border-line text-ink hover:border-crail">${esc(cut(clusters.get(id).name, 40))}</a>`).join("")
+      : `<span class="text-xs text-muted">None yet</span>`;
+  }
+
+  function showGraph(cid, sid) {
+    const c = clusters.get(cid) || A.clusters[0];
+    if (!c) return;
+    current.cluster = c.id;
+    current.session = sid && c.sessions.includes(sid) ? sid : c.hub;
+    $("#graphTitle").textContent = c.name;
+    $("#graphEyebrow").textContent = `IDEA GRAPH · ${STAGES.find(x => x[0] === c.stage)[1].toUpperCase()} · ${c.sessions.length} SESSIONS`;
+    clusterList();
+    graph(c);
+    if (current.entity) entityInspector(current.entity, c);
+    else inspector(sessions.get(current.session), c);
+    timeline(c);
+    related(c);
+  }
+
+  // --- transcript view ---------------------------------------------------------------
+  // Light markdown: code fences, inline code, bold, links, headings, lists.
+  function md(src) {
+    const parts = String(src || "").split(/```([\w+#.-]*)\n?([\s\S]*?)```/g);
+    let out = "";
+    for (let i = 0; i < parts.length; i += 3) {
+      const text = esc(parts[i])
+        .replace(/`([^`\n]+)`/g, '<code class="font-mono text-[12px] bg-pampas rounded px-1 py-px">$1</code>')
+        .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/^#{1,6}\s+(.+)$\n?/gm, '<strong class="block text-[15px] mt-1">$1</strong>')
+        .replace(/^\s*[-*]\s+(.+)$\n?/gm, '<span class="block pl-4 -indent-3">• $1</span>')
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener" class="text-crail underline">$1</a>');
+      out += `<div class="whitespace-pre-wrap break-words">${text.trim()}</div>`;
+      if (i + 2 < parts.length) out += `<pre class="font-mono text-[12px] leading-relaxed bg-ink text-pampas rounded-lg p-3 overflow-x-auto my-1"><code>${esc(parts[i + 2])}</code></pre>`;
+    }
+    return out;
+  }
+
+  const api = path =>
+    fetch(path, { headers: { "x-atlas-token": window.ATLAS_TOKEN } }).then(r => {
+      // The server issues a new token each time it starts: pick it up.
+      if (r.status === 401 && !sessionStorage.getItem("atlas-reloaded")) {
+        sessionStorage.setItem("atlas-reloaded", "1");
+        location.reload();
+      }
+      if (r.ok) sessionStorage.removeItem("atlas-reloaded");
+      if (!r.ok) throw new Error(`${r.status}`);
+      return r.json();
+    });
+
+  let live = null;
+  let showTools = true;
+  const expanded = new Set();
+  $("#transcript").addEventListener(
+    "toggle",
+    e => {
+      const key = e.target.dataset?.openKey;
+      if (key) e.target.open ? expanded.add(key) : expanded.delete(key);
+    },
+    true
+  );
+  let open = { session: null, agent: null, data: null };
+
+  function item(it, sid) {
+    const t = `<span class="font-mono text-[10px] text-muted">${when(it.ts)}</span>`;
+    if (it.kind === "user")
+      return `<div class="flex justify-end"><div class="max-w-[85%] bg-crail-50 border border-[#EBCFC2] rounded-[14px] rounded-br-md px-4 py-3 flex flex-col gap-1.5">
+        <div class="flex items-center justify-between gap-3"><span class="text-[11px] font-semibold text-crail-700">You</span>${t}</div>
+        <div class="text-sm leading-relaxed text-ink">${md(it.text)}</div>
+        ${it.forkAt && window.ATLAS_TOKEN && !open.agent ? `<button type="button" data-branch="${esc(it.uuid)}" class="self-end text-[11px] font-medium text-crail-700 hover:text-crail underline-offset-2 hover:underline">Branch from here</button>` : ""}</div></div>`;
+    if (it.kind === "assistant")
+      return `<div class="flex"><div class="max-w-[92%] bg-white border border-line rounded-[14px] rounded-bl-md px-4 py-3 flex flex-col gap-1.5">
+        <div class="flex items-center justify-between gap-3"><span class="text-[11px] font-semibold text-ink">Claude${it.model ? ` <span class="font-mono font-normal text-muted">${esc(it.model)}</span>` : ""}</span>${t}</div>
+        <div class="text-sm leading-relaxed text-ink">${md(it.text)}</div></div></div>`;
+    if (it.kind === "notice") return `<div class="text-center font-mono text-[11px] text-muted px-6">${esc(it.text)}</div>`;
+    if (it.kind === "tool") {
+      if (it.subagent)
+        return `<a href="#session/${sid}/${it.subagent.id}" class="flex items-center gap-3 border border-dashed border-crail rounded-[12px] px-4 py-3 bg-crail-100 hover:bg-crail-50">
+          <span class="w-8 h-8 rounded-full bg-crail text-white flex items-center justify-center text-xs font-bold shrink-0">AG</span>
+          <span class="flex flex-col gap-0.5 min-w-0"><span class="text-[13px] font-semibold text-ink">Subagent · ${esc(it.subagent.type)}</span><span class="text-xs text-ink-soft truncate">${esc(it.subagent.description || it.summary)}</span></span>
+          <span class="ml-auto text-xs font-medium text-crail whitespace-nowrap">Open conversation →</span></a>`;
+      return `<details data-open-key="${esc(it.id)}" ${expanded.has(it.id) ? "open" : ""} class="border-t border-line-soft first:border-t-0">
+        <summary class="cursor-pointer list-none flex items-center gap-2 px-3 py-1.5 min-h-[34px] hover:bg-white">
+          <span class="${toolStyle(it.name).chip} shrink-0">${esc(toolLabel(it.name))}</span>
+          <span class="font-mono text-[11px] text-muted truncate">${esc(it.summary)}</span>
+          ${it.isError ? `<span class="chip bg-crail-50 text-crail-700 ml-auto">error</span>` : it.output === null ? `<span class="chip bg-line-soft text-ink-soft ml-auto">no result</span>` : ""}
+        </summary>
+        <div class="px-3 pb-3 flex flex-col gap-2">
+          <pre class="font-mono text-[11px] leading-relaxed bg-white border border-line-soft rounded-lg p-2.5 overflow-x-auto whitespace-pre-wrap break-words">${esc(it.input)}</pre>
+          ${it.output !== null ? `<pre class="font-mono text-[11px] leading-relaxed bg-ink text-pampas rounded-lg p-2.5 overflow-x-auto whitespace-pre-wrap break-words max-h-[360px] overflow-y-auto">${esc(it.output || "(empty)")}</pre>` : ""}
+        </div></details>`;
+    }
+    return "";
+  }
+
+  // Tool names as people say them: "mcp__claude_ai_Slack__search" → "Slack · search".
+  function toolLabel(name) {
+    if (!name.startsWith("mcp__")) return name;
+    const [, server, ...rest] = name.split("__");
+    const short = server.replace(/^claude_ai_/, "").replace(/^plugin_[^_]+_/, "").replace(/_/g, " ");
+    return `${short} · ${rest.join("__").replace(/_/g, " ")}`;
+  }
+  function toolStyle(name) {
+    const base = "inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold whitespace-nowrap";
+    if (name.startsWith("mcp__")) return { kind: "mcp", chip: `${base} bg-white border border-line text-ink` };
+    if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(name)) return { kind: "edit", chip: `${base} bg-crail-50 text-crail-700` };
+    if (/^(Bash|BashOutput|KillShell|Monitor)$/.test(name)) return { kind: "shell", chip: `${base} bg-ink text-white` };
+    if (/^(Read|Grep|Glob|LS|NotebookRead)$/.test(name)) return { kind: "read", chip: `${base} bg-line-soft text-ink-soft` };
+    return { kind: "other", chip: `${base} bg-pampas text-ink-soft border border-line-soft` };
+  }
+
+  // A run of consecutive tool calls collapses into one row of badges.
+  function toolGroup(calls) {
+    if (!showTools) return "";
+    const counts = new Map();
+    calls.forEach(c => counts.set(c.name, (counts.get(c.name) || 0) + 1));
+    const errors = calls.filter(c => c.isError).length;
+    const kinds = new Set(calls.map(c => toolStyle(c.name).kind));
+    const verbs = [kinds.has("read") && "read", kinds.has("edit") && "edited", kinds.has("shell") && "ran commands", kinds.has("mcp") && "used connectors"].filter(Boolean);
+    const badges = [...counts]
+      .sort((a, b) => b[1] - a[1])
+      .map(([name, n]) => `<span class="${toolStyle(name).chip}">${esc(toolLabel(name))}${n > 1 ? ` <span class="opacity-70 font-normal">×${n}</span>` : ""}</span>`)
+      .join("");
+    const key = `g:${calls[0].id}`;
+    return `<details data-open-key="${esc(key)}" ${expanded.has(key) ? "open" : ""} class="group/tools rounded-[10px] border border-line-soft bg-pampas-50">
+      <summary class="cursor-pointer list-none flex flex-wrap items-center gap-1.5 px-3 py-2 min-h-[40px]">
+        <svg class="w-3.5 h-3.5 text-muted transition-transform group-open/tools:rotate-90 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+        <span class="text-xs font-semibold text-ink-soft mr-1">${calls.length} tool call${calls.length > 1 ? "s" : ""}${verbs.length ? ` <span class="font-normal text-muted">· ${verbs.join(", ")}</span>` : ""}</span>
+        ${badges}
+        ${errors ? `<span class="chip bg-crail-50 text-crail-700 ml-auto">${errors} error${errors > 1 ? "s" : ""}</span>` : ""}
+      </summary>
+      <div class="border-t border-line-soft bg-pampas-50 rounded-b-[10px] overflow-hidden">${calls.map(c => item(c, open.session)).join("")}</div>
+    </details>`;
+  }
+
+  function drawTranscript(keepBottom) {
+    const box = $("#transcript");
+    const atBottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
+    const { items } = open.data;
+    const prompts = items.filter(i => i.kind === "user").length;
+    const tools = items.filter(i => i.kind === "tool").length;
+    $("#transcriptCount").textContent = `${prompts} prompts · ${items.filter(i => i.kind === "assistant").length} replies · ${tools} tool calls`;
+    const html = [];
+    let run = [];
+    const flush = () => {
+      if (run.length) html.push(toolGroup(run));
+      run = [];
+    };
+    for (const it of items) {
+      if (it.kind === "tool" && !it.subagent) run.push(it);
+      else {
+        flush();
+        html.push(item(it, open.session));
+      }
+    }
+    flush();
+    box.innerHTML = html.join("") || `<p class="text-sm text-muted">This conversation has no messages.</p>`;
+    if (keepBottom && atBottom) window.scrollTo({ top: document.body.scrollHeight });
+  }
+
+  function drawSubagents(list, sid, agentId) {
+    $("#subagentList").innerHTML =
+      `<a href="#session/${sid}" class="flex flex-col gap-0.5 rounded-[10px] px-2.5 py-2 min-h-[44px] ${!agentId ? "bg-ink text-white" : "text-ink hover:bg-pampas-50"}">
+        <span class="text-[13px] font-semibold">Main conversation</span></a>` +
+      (list.length
+        ? list
+            .map(
+              s => `<a href="#session/${sid}/${s.id}" class="flex flex-col gap-0.5 rounded-[10px] px-2.5 py-2 min-h-[44px] ${s.id === agentId ? "bg-ink text-white" : "text-ink hover:bg-pampas-50"}">
+          <span class="text-[13px] font-semibold truncate">${esc(s.description || s.id)}</span>
+          <span class="font-mono text-[10px] opacity-75">${esc(s.type)}</span></a>`
+            )
+            .join("")
+        : `<p class="text-xs text-muted px-2.5">No subagents in this session.</p>`);
+  }
+
+  async function showSession(sid, agentId) {
+    const s = sessions.get(sid);
+    if (!s) return go("#overview");
+    $("#sessionTitle").textContent = agentId ? "Subagent conversation" : s.title;
+    $("#sessionCrumbs").innerHTML = [
+      `<a href="#overview" class="hover:text-crail">OVERVIEW</a>`,
+      s.cluster ? `<a href="#graph/${s.cluster}/${s.id}" class="hover:text-crail">${esc(cut(clusters.get(s.cluster).name, 40).toUpperCase())}</a>` : "",
+      agentId ? `<a href="#session/${s.id}" class="hover:text-crail">${esc(cut(s.title, 40).toUpperCase())}</a>` : "",
+    ].filter(Boolean).join("<span>/</span>");
+    $("#sessionMeta").textContent = `${when(s.first)} → ${when(s.last)} · ${s.repo} · ${num(s.tokens)} tokens · ${s.subagents} subagents · ${s.commits} commits · ${s.prs.length} PRs`;
+    $("#sessionActions").innerHTML = (window.ATLAS_TOKEN ? `<button type="button" data-terminal="${s.id}" class="btn bg-crail text-white hover:bg-crail-700">Open in Terminal</button>` : "") + copyButton(resumeCmd(s)) + (s.cluster ? `<a href="#graph/${s.cluster}/${s.id}" class="btn border border-line bg-white text-ink hover:bg-pampas-50">In graph</a>` : "");
+    $("#transcriptHeading").textContent = agentId ? "Subagent conversation" : "Conversation";
+
+    if (!window.ATLAS_TOKEN) {
+      $("#composer").classList.add("hidden");
+      $("#transcript").innerHTML = `<div class="rounded-[12px] bg-pampas-50 p-4 text-sm leading-relaxed">Transcripts are read from disk by the local server, so they aren't in this file.<br>Run <code class="font-mono text-xs bg-white rounded px-1">node bin/atlas.js serve</code> and open the address it prints.</div>`;
+      $("#subagentList").innerHTML = "";
+      return;
+    }
+    $("#transcript").innerHTML = `<p class="text-sm text-muted">Loading conversation…</p>`;
+    try {
+      const main = await api(`/api/session/${sid}`);
+      drawSubagents(main.subagents, sid, agentId);
+      open = { session: sid, agent: agentId || null, data: agentId ? await api(`/api/session/${sid}/subagent/${agentId}`) : main };
+      if (agentId) $("#sessionTitle").textContent = open.data.description || "Subagent conversation";
+      drawTranscript(false);
+      $("#chatStream").innerHTML = "";
+      $("#chatStream").classList.add("hidden");
+      setComposer(open.data);
+      follow(sid, agentId);
+    } catch (err) {
+      $("#transcript").innerHTML = `<p class="text-sm text-crail-700">Couldn't load this conversation (${esc(err.message)}). Is the server still running?</p>`;
+    }
+  }
+
+  // Follow a session that is still being written (e.g. resumed in a terminal).
+  function follow(sid, agentId) {
+    if (live) live.close();
+    live = null;
+    $("#liveBadge").classList.add("hidden");
+    if (agentId || !window.EventSource) return;
+    live = new EventSource(`/api/session/${sid}/live?token=${window.ATLAS_TOKEN}`);
+    live.addEventListener("changed", async () => {
+      if (open.session !== sid || open.agent || chat.running) return;
+      open.data = await api(`/api/session/${sid}`);
+      drawTranscript(true);
+      $("#liveBadge").classList.remove("hidden");
+    });
+  }
+
+  $("#showTools").addEventListener("change", e => {
+    showTools = e.target.checked;
+    if (open.data) drawTranscript(false);
+  });
+
+  // --- continue a session: terminal + in-page chat ------------------------------------
+  const apiPost = (path, body) =>
+    fetch(path, { method: "POST", headers: { "x-atlas-token": window.ATLAS_TOKEN, "content-type": "application/json" }, body: JSON.stringify(body || {}) });
+
+  let chat = { running: false, branch: null };
+
+  function setComposer(data) {
+    const on = Boolean(window.ATLAS_TOKEN) && !open.agent;
+    $("#composer").classList.toggle("hidden", !on);
+    $("#composer").classList.toggle("flex", on);
+    if (!on) return;
+    chat.branch = null;
+    $("#branchNote").classList.add("hidden");
+    $("#branchNote").classList.remove("flex");
+    const fork = $("#chatFork");
+    fork.checked = data.active;
+    fork.disabled = data.active;
+    $("#chatHint").textContent = data.active
+      ? "This session was written to in the last 2 minutes, so it may be open in a terminal. Messages go to a copy."
+      : "Adds to this session. Permission prompts appear here.";
+  }
+
+  function startBranch(uuid) {
+    const it = open.data.items.find(x => x.uuid === uuid);
+    if (!it) return;
+    chat.branch = it.forkAt;
+    const note = $("#branchNote");
+    note.innerHTML = `<span>Branching from your prompt of ${esc(when(it.ts))}. The copy keeps everything before it; edit the prompt and send.</span><button type="button" data-branch-cancel class="font-semibold text-crail-700 hover:text-crail">Cancel</button>`;
+    note.classList.remove("hidden");
+    note.classList.add("flex");
+    $("#chatFork").checked = true;
+    $("#chatFork").disabled = true;
+    $("#chatInput").value = it.text;
+    $("#chatInput").focus();
+    $("#composer").scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  $("#transcript").addEventListener("click", e => {
+    const b = e.target.closest("[data-branch]");
+    if (b) startBranch(b.dataset.branch);
+  });
+  $("#branchNote").addEventListener("click", e => {
+    if (e.target.closest("[data-branch-cancel]")) setComposer({ active: open.data?.active });
+  });
+
+  function permissionCard(ev) {
+    return `<div data-perm="${esc(ev.id)}" class="rounded-[12px] border-2 border-crail bg-white p-3.5 flex flex-col gap-2">
+      <div class="flex items-center gap-2"><span class="chip bg-crail text-white">Permission needed</span><span class="${toolStyle(ev.toolName).chip}">${esc(toolLabel(ev.toolName))}</span></div>
+      ${ev.blockedPath ? `<div class="text-xs text-ink-soft">Outside allowed folders: <code class="font-mono">${esc(ev.blockedPath)}</code></div>` : ""}
+      <pre class="font-mono text-[11px] leading-relaxed bg-pampas-50 border border-line-soft rounded-lg p-2.5 overflow-x-auto whitespace-pre-wrap break-words max-h-[260px] overflow-y-auto">${esc(ev.input)}</pre>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" data-answer="allow" class="btn bg-ink text-white hover:bg-black">Allow once</button>
+        <button type="button" data-answer="always" class="btn border border-line bg-white text-ink hover:bg-pampas-50">Allow for this session</button>
+        <button type="button" data-answer="deny" class="btn border border-crail text-crail-700 bg-white hover:bg-crail-50">Deny</button>
+      </div></div>`;
+  }
+
+  $("#chatStream").addEventListener("click", async e => {
+    const b = e.target.closest("[data-answer]");
+    if (!b) return;
+    const card = b.closest("[data-perm]");
+    card.querySelectorAll("button").forEach(x => (x.disabled = true));
+    await apiPost(`/api/permission/${card.dataset.perm}`, { answer: b.dataset.answer });
+  });
+
+  async function sendChat() {
+    const message = $("#chatInput").value.trim();
+    if (!message || chat.running) return;
+    const sid = open.session;
+    chat.running = true;
+    $("#chatSend").disabled = true;
+    $("#chatStop").classList.remove("hidden");
+    const stream = $("#chatStream");
+    stream.classList.remove("hidden");
+    stream.classList.add("flex");
+    stream.innerHTML = item({ kind: "user", text: message, ts: new Date().toISOString() }, sid);
+    $("#chatInput").value = "";
+
+    // The live bubble being typed, and the tool row under it.
+    let bubble = null;
+    let text = "";
+    let tools = null;
+    const newBubble = () => {
+      text = "";
+      tools = null;
+      bubble = document.createElement("div");
+      bubble.className = "flex";
+      bubble.innerHTML = `<div class="max-w-[92%] bg-white border border-line rounded-[14px] rounded-bl-md px-4 py-3 flex flex-col gap-1.5"><span class="text-[11px] font-semibold text-ink">Claude <span class="font-mono font-normal text-muted">typing…</span></span><div data-text class="text-sm leading-relaxed text-ink"></div></div>`;
+      stream.appendChild(bubble);
+    };
+    const toolRow = () => {
+      if (!tools) {
+        tools = document.createElement("div");
+        tools.className = "flex flex-wrap items-center gap-1.5 rounded-[10px] border border-line-soft bg-pampas-50 px-3 py-2";
+        stream.appendChild(tools);
+      }
+      return tools;
+    };
+    const status = (html, tone = "text-muted") => {
+      const p = document.createElement("p");
+      p.className = `m-0 text-xs ${tone}`;
+      p.innerHTML = html;
+      stream.appendChild(p);
+    };
+
+    let forkedTo = null;
+    try {
+      const res = await apiPost(`/api/session/${sid}/chat`, { message, fork: $("#chatFork").checked, at: chat.branch });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.status);
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, nl);
+          buf = buf.slice(nl + 1);
+          if (!line) continue;
+          const ev = JSON.parse(line);
+          if (ev.type === "start" && ev.fork) status(ev.at ? "Branching into a copy of this session…" : "Sending to a copy of this session…");
+          else if (ev.type === "text_start" || (ev.type === "delta" && !bubble)) {
+            if (!bubble || text) newBubble();
+            if (ev.type === "delta") text += ev.text;
+          } else if (ev.type === "delta") text += ev.text;
+          else if (ev.type === "tool") {
+            const row = toolRow();
+            row.insertAdjacentHTML("beforeend", `<span data-tool="${esc(ev.id)}" class="${toolStyle(ev.name).chip}" title="${esc(ev.summary)}">${esc(toolLabel(ev.name))}</span>`);
+            bubble = null;
+          } else if (ev.type === "tool_result" && ev.isError) {
+            stream.querySelector(`[data-tool="${CSS.escape(ev.id)}"]`)?.classList.add("ring-2", "ring-crail");
+          } else if (ev.type === "permission") {
+            stream.insertAdjacentHTML("beforeend", permissionCard(ev));
+            bubble = null;
+            tools = null;
+          } else if (ev.type === "permission_done") {
+            const card = stream.querySelector(`[data-perm="${CSS.escape(ev.id)}"]`);
+            if (card) card.outerHTML = `<p class="m-0 text-xs ${ev.answer === "deny" ? "text-crail-700" : "text-muted"}">${ev.answer === "deny" ? "Denied" : ev.answer === "always" ? "Allowed for this session" : "Allowed once"}.</p>`;
+          } else if (ev.type === "session") {
+            sessions.set(ev.session.id, ev.session);
+            forkedTo = ev.session.id;
+          } else if (ev.type === "result") {
+            status(ev.ok ? `Done${ev.costUsd != null ? ` · $${ev.costUsd.toFixed(3)}` : ""}.` : `Stopped with an error: ${esc(ev.error)}`, ev.ok ? "text-muted" : "text-crail-700");
+          } else if (ev.type === "error") status(esc(ev.error), "text-crail-700");
+          if (bubble && (ev.type === "delta" || ev.type === "text_start")) {
+            bubble.querySelector("[data-text]").innerHTML = md(text);
+            bubble.querySelector(".font-mono").textContent = "";
+          }
+          if (window.innerHeight + window.scrollY >= document.body.scrollHeight - 160) window.scrollTo({ top: document.body.scrollHeight });
+        }
+      }
+    } catch (err) {
+      status(`Couldn't send: ${esc(err.message)}`, "text-crail-700");
+    }
+    chat.running = false;
+    $("#chatSend").disabled = false;
+    $("#chatStop").classList.add("hidden");
+    if (forkedTo && open.session === sid) {
+      status(`Saved as a new session. <a href="#session/${forkedTo}" class="font-semibold text-crail hover:text-crail-700">Open the copy →</a>`);
+    } else if (open.session === sid && !open.agent) {
+      open.data = await api(`/api/session/${sid}`);
+      drawTranscript(true);
+      stream.innerHTML = "";
+      stream.classList.add("hidden");
+      stream.classList.remove("flex");
+      setComposer(open.data);
+    }
+  }
+
+  $("#composer").addEventListener("submit", e => {
+    e.preventDefault();
+    sendChat();
+  });
+  $("#chatInput").addEventListener("keydown", e => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      sendChat();
+    }
+  });
+  $("#chatStop").addEventListener("click", () => apiPost(`/api/session/${open.session}/stop`));
+
+  document.addEventListener("click", async e => {
+    const b = e.target.closest("[data-terminal]");
+    if (!b) return;
+    b.disabled = true;
+    const r = await apiPost(`/api/session/${b.dataset.terminal}/terminal`).then(x => x.json()).catch(() => ({}));
+    b.disabled = false;
+    b.textContent = r.opened ? (r.forked ? "Opened a copy in Terminal" : "Opened in Terminal") : "Couldn't open: copy the command";
+    if (!r.opened && r.command) navigator.clipboard?.writeText(r.command);
+    setTimeout(() => (b.textContent = "Open in Terminal"), 2500);
+  });
+
+  // --- routing -----------------------------------------------------------------------
+  function go(hash) {
+    if (location.hash === hash) route();
+    else location.hash = hash;
+  }
+
+  function route() {
+    const [view, a, b] = location.hash.replace(/^#/, "").split("/");
+    const graphView = view === "graph";
+    const sessionView = view === "session";
+    const show = (el, on) => {
+      $(el).classList.toggle("hidden", !on);
+      $(el).classList.toggle("flex", on);
+    };
+    show("#viewOverview", !graphView && !sessionView);
+    show("#viewGraph", graphView);
+    show("#viewSession", sessionView);
+    if (!sessionView && live) {
+      live.close();
+      live = null;
+    }
+    document.querySelectorAll("[data-tab]").forEach(el => {
+      const on = el.dataset.tab === (graphView ? "graph" : sessionView ? "" : "overview");
+      el.classList.toggle("bg-ink", on);
+      el.classList.toggle("text-white", on);
+      el.classList.toggle("text-muted", !on);
+      el.setAttribute("aria-current", on ? "page" : "false");
+    });
+    if (graphView) {
+      if (a !== current.cluster) current.entity = null;
+      showGraph(a, b);
+    }
+    if (sessionView) showSession(a, b);
+    const viewKey = graphView ? `graph/${current.cluster}` : sessionView ? `session/${a}/${b || ""}` : "overview";
+    // Picking a session inside the same idea keeps your place on the page.
+    if (viewKey !== lastView) window.scrollTo({ top: 0 });
+    lastView = viewKey;
+  }
+
+  function activate(target) {
+    const node = target.closest("[data-node]");
+    if (node) {
+      current.entity = null;
+      go(`#graph/${current.cluster}/${node.dataset.node}`);
+      return true;
+    }
+    const ent = target.closest("[data-entity]");
+    if (ent) {
+      const c = clusters.get(current.cluster);
+      current.entity = current.entity === ent.dataset.entity ? null : ent.dataset.entity;
+      graph(c);
+      if (current.entity) entityInspector(current.entity, c);
+      else inspector(sessions.get(current.session), c);
+      return true;
+    }
+    return false;
+  }
+  $("#graph").addEventListener("click", e => activate(e.target));
+  $("#graph").addEventListener("keydown", e => {
+    if ((e.key === "Enter" || e.key === " ") && activate(e.target)) e.preventDefault();
+  });
+  $("#inspector").addEventListener("click", e => {
+    if (!e.target.closest("[data-clear-entity]")) return;
+    current.entity = null;
+    const c = clusters.get(current.cluster);
+    graph(c);
+    inspector(sessions.get(current.session), c);
+  });
+  $("#search").addEventListener("input", e => {
+    current.filter = e.target.value.trim();
+    if (!location.hash.startsWith("#graph")) go("#graph");
+    else clusterList();
+  });
+
+  kpis();
+  quadrant();
+  resume();
+  pipeline();
+  decisions();
+  window.addEventListener("hashchange", route);
+  route();
+})();

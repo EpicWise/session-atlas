@@ -1,0 +1,110 @@
+#!/usr/bin/env node
+// Session Atlas: scan local agent transcripts, build the idea graph, write one HTML file.
+//
+//   session-atlas [--projects ~/.claude/projects] [--out ./session-atlas.html] [--archive] [--open]
+//   session-atlas serve [--port 4317] [--archive] [--open]   (adds transcripts + live updates)
+
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { execFileSync } = require("child_process");
+const { scan } = require("../src/scan");
+const { build } = require("../src/graph");
+const { render } = require("../src/render");
+
+const args = process.argv.slice(2);
+const flag = name => args.includes(`--${name}`);
+const opt = (name, fallback) => {
+  const i = args.indexOf(`--${name}`);
+  return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
+};
+
+const projects = path.resolve(opt("projects", path.join(os.homedir(), ".claude", "projects")));
+const out = path.resolve(opt("out", path.join(process.cwd(), "session-atlas.html")));
+const archiveDir = path.resolve(opt("archive-dir", path.join(os.homedir(), ".session-atlas", "archive", "claude")));
+
+// Copy transcripts somewhere Claude Code's cleanup can't reach. Only new or
+// grown files are copied; nothing is ever deleted from the archive.
+function archive(from, to) {
+  let copied = 0;
+  let total = 0;
+  const walk = (src, dst) => {
+    for (const e of fs.readdirSync(src, { withFileTypes: true })) {
+      const s = path.join(src, e.name);
+      const d = path.join(dst, e.name);
+      if (e.isDirectory()) walk(s, d);
+      else if (e.name.endsWith(".jsonl") || e.name.endsWith(".meta.json")) {
+        const st = fs.statSync(s);
+        let dt = null;
+        try {
+          dt = fs.statSync(d);
+        } catch {}
+        if (e.name.endsWith(".jsonl") && path.basename(src) !== "subagents") total++;
+        if (dt && dt.size >= st.size && dt.mtimeMs >= st.mtimeMs) continue;
+        fs.mkdirSync(dst, { recursive: true });
+        fs.copyFileSync(s, d);
+        copied++;
+      }
+    }
+  };
+  walk(from, to);
+  // Count what the archive holds, including sessions Claude Code already deleted.
+  total = 0;
+  for (const p of fs.readdirSync(to, { withFileTypes: true })) {
+    if (!p.isDirectory()) continue;
+    total += fs.readdirSync(path.join(to, p.name)).filter(n => n.endsWith(".jsonl")).length;
+  }
+  return { copied, total, dir: to.replace(os.homedir(), "~") };
+}
+
+function css() {
+  const file = path.join(__dirname, "..", "dist", "atlas.css");
+  if (!fs.existsSync(file)) {
+    console.log("Building styles…");
+    execFileSync(process.execPath, [require.resolve("tailwindcss/lib/cli.js"), "-i", "src/input.css", "-o", "dist/atlas.css", "--minify"], {
+      cwd: path.join(__dirname, ".."),
+      stdio: "inherit",
+    });
+  }
+  return fs.readFileSync(file, "utf8");
+}
+
+function buildModel() {
+  const t0 = Date.now();
+  let source = projects;
+  let archived = null;
+  if (flag("archive")) {
+    archived = archive(projects, archiveDir);
+    source = archiveDir;
+    console.log(`Archived ${archived.copied} new/updated files → ${archived.dir} (${archived.total} sessions kept)`);
+  }
+  const data = scan(source);
+  console.log(`Scanned ${data.sessions.length} sessions, ${data.decisions.length} decisions (${Date.now() - t0} ms)`);
+  const model = build(data);
+  console.log(`Graph: ${model.graph.nodes} nodes, ${model.graph.edges} edges → ${model.clusters.length} idea clusters`);
+  return { model, archived };
+}
+
+const styles = css();
+
+if (args[0] === "serve") {
+  // Local server: same dashboard, plus transcripts read on demand and live updates.
+  const { serve } = require("../src/server");
+  let archived = null;
+  const first = buildModel();
+  archived = first.archived;
+  const server = serve({
+    model: first.model,
+    port: Number(opt("port", 4317)),
+    projectsDir: projects,
+    html: (model, token) => render(model, { css: styles, archive: archived, token }),
+    onRebuild: async () => buildModel().model,
+  });
+  if (flag("open")) server.on("listening", () => execFileSync("open", [`http://127.0.0.1:${server.address().port}`]));
+} else {
+  const { model, archived } = buildModel();
+  fs.writeFileSync(out, render(model, { css: styles, archive: archived }));
+  fs.writeFileSync(out.replace(/\.html$/, "") + ".graph.json", JSON.stringify(model.fullGraph));
+  console.log(`Wrote ${out}`);
+  if (flag("open")) execFileSync("open", [out]);
+}

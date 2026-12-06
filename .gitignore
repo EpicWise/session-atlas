@@ -1,0 +1,7 @@
+node_modules/
+# Built output contains your own session data: never commit it.
+dist/
+*.html
+*.graph.json
+.playwright-mcp/
+.DS_Store

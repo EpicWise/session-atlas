@@ -1,0 +1,11 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer components {
+  .card { @apply bg-white border border-line rounded-[14px]; }
+  .eyebrow { @apply font-mono text-[11px] tracking-[0.06em] text-muted; }
+  .chip { @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold; }
+  .tag { @apply font-mono text-[11px] rounded-md px-2 py-0.5; }
+  .btn { @apply inline-flex items-center justify-center rounded-lg px-3 min-h-[36px] text-xs font-semibold transition-colors; }
+}
