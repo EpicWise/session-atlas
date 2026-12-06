@@ -1195,6 +1195,50 @@
     await apiPost(`/api/permission/${card.dataset.perm}`, { answer: b.dataset.answer });
   });
 
+  // Progress while a message runs: a label for the current step, a five-step
+  // track and a running timer, so the wait before the first word isn't silent.
+  const STEPS = ["Sending", "Starting", "Thinking", "Working", "Writing"];
+  const progress = {
+    t0: 0,
+    timer: null,
+    step: 0,
+    start() {
+      clearTimeout(this.hideTimer);
+      this.t0 = performance.now();
+      const el = $("#chatProgress");
+      el.classList.remove("hidden");
+      el.classList.add("flex");
+      $("#progSpin").classList.remove("hidden");
+      clearInterval(this.timer);
+      this.timer = setInterval(() => ($("#progTime").textContent = `${((performance.now() - this.t0) / 1000).toFixed(1)}s`), 100);
+      this.set(0, "Sending your message…");
+    },
+    set(step, label, tone = "text-ink") {
+      this.step = Math.max(0, step);
+      const lab = $("#progLabel");
+      lab.textContent = label;
+      lab.className = `text-[13px] font-semibold truncate ${tone}`;
+      $("#progSteps").innerHTML = STEPS.map((name, i) => {
+        const state = i < this.step ? "done" : i === this.step ? "now" : "todo";
+        const bar = state === "todo" ? "bg-line" : state === "now" ? "bg-ink animate-pulse" : "bg-ink";
+        return `<li class="flex flex-col gap-1"><span class="h-1 rounded-full ${bar}"></span><span class="text-[10px] font-mono ${state === "todo" ? "text-cloudy" : "text-ink-soft"}">${name}</span></li>`;
+      }).join("");
+    },
+    elapsed() {
+      return ((performance.now() - this.t0) / 1000).toFixed(1);
+    },
+    finish(label, tone = "text-ink") {
+      clearInterval(this.timer);
+      $("#progSpin").classList.add("hidden");
+      $("#progTime").textContent = `${this.elapsed()}s`;
+      this.set(tone === "text-ink" ? STEPS.length : this.step, label, tone);
+      this.hideTimer = setTimeout(() => {
+        $("#chatProgress").classList.add("hidden");
+        $("#chatProgress").classList.remove("flex");
+      }, 8000);
+    },
+  };
+
   async function sendChat() {
     const message = $("#chatInput").value.trim();
     if (!message || chat.running) return;
@@ -1207,6 +1251,8 @@
     stream.classList.add("flex");
     stream.innerHTML = item({ kind: "user", text: message, ts: new Date().toISOString() }, sid);
     $("#chatInput").value = "";
+    progress.start();
+    let currentTool = null;
 
     // The live bubble being typed, and the tool row under it.
     let bubble = null;
@@ -1239,6 +1285,7 @@
     try {
       const res = await apiPost(`/api/session/${sid}/chat`, { message, fork: $("#chatFork").checked, at: chat.branch });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.status);
+      progress.set(1, "Starting Claude Code: loading your settings, tools and this session…");
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
@@ -1252,8 +1299,60 @@
           buf = buf.slice(nl + 1);
           if (!line) continue;
           const ev = JSON.parse(line);
-          if (ev.type === "start" && ev.fork) status(ev.at ? "Branching into a copy of this session…" : "Sending to a copy of this session…");
-          else if (ev.type === "text_start" || (ev.type === "delta" && !bubble)) {
+          switch (ev.type) {
+            case "start":
+              if (ev.fork) progress.set(1, ev.at ? "Starting Claude Code in a copy, from your earlier message…" : "Starting Claude Code in a copy of this session…");
+              break;
+            case "init":
+              progress.set(2, `Thinking · ${ev.model}`);
+              break;
+            case "status":
+              if (ev.status === "compacting") progress.set(2, "Compacting the conversation so it fits…");
+              else if (ev.status === "compacted") progress.set(2, "Compacted. Thinking…");
+              else if (ev.status === "requesting" && progress.step <= 2) progress.set(2, "Thinking…");
+              break;
+            case "thinking":
+              progress.set(2, ev.tokens ? `Thinking · ~${num(ev.tokens)} tokens so far` : "Thinking…");
+              break;
+            case "tool":
+              currentTool = `${toolLabel(ev.name)}${ev.summary ? `: ${cut(ev.summary, 48)}` : ""}`;
+              progress.set(3, `Running ${currentTool}`);
+              break;
+            case "tool_progress":
+              progress.set(3, `Running ${currentTool || toolLabel(ev.name)} · ${Math.round(ev.seconds)}s`);
+              break;
+            case "tool_result":
+              progress.set(2, ev.isError ? "A tool failed. Thinking about what to do…" : "Thinking…");
+              break;
+            case "subagent":
+              progress.set(3, `Subagent: ${cut(ev.description || "working", 60)}`);
+              break;
+            case "retry":
+              progress.set(progress.step, `The API is busy. Retry ${ev.attempt} in ${Math.round(ev.delayMs / 1000)}s…`, "text-crail-700");
+              break;
+            case "permission":
+              progress.set(3, "Waiting for your approval below", "text-crail-700");
+              break;
+            case "permission_done":
+              progress.set(3, ev.answer === "deny" ? "Denied. Claude is adjusting…" : "Approved. Continuing…");
+              break;
+            case "text_start":
+            case "delta":
+              if (progress.step !== 4) progress.set(4, "Writing the reply…");
+              break;
+            case "result":
+              progress.finish(
+                ev.ok ? `Done in ${progress.elapsed()}s${ev.costUsd != null ? ` · $${ev.costUsd.toFixed(2)}` : ""}` : `Stopped: ${cut(ev.error || "error", 80)}`,
+                ev.ok ? "text-ink" : "text-crail-700"
+              );
+              break;
+            case "error":
+              progress.finish(ev.error === "Stopped." ? "Stopped" : `Stopped: ${cut(ev.error, 80)}`, "text-crail-700");
+              break;
+          }
+          if (ev.type === "start") {
+            // shown in the progress line
+          } else if (ev.type === "text_start" || (ev.type === "delta" && !bubble)) {
             if (!bubble || text) newBubble();
             if (ev.type === "delta") text += ev.text;
           } else if (ev.type === "delta") text += ev.text;
@@ -1285,7 +1384,9 @@
       }
     } catch (err) {
       status(`Couldn't send: ${esc(err.message)}`, "text-crail-700");
+      progress.finish(`Couldn't send: ${err.message}`, "text-crail-700");
     }
+    if (progress.step < STEPS.length && $("#progSpin") && !$("#progSpin").classList.contains("hidden")) progress.finish("Finished");
     chat.running = false;
     $("#chatSend").disabled = false;
     $("#chatStop").classList.add("hidden");

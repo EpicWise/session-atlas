@@ -32,12 +32,26 @@ async function runChat({ sessionId, cwd, message, fork, at, emit, ask, abortCont
   });
 
   for await (const m of q) {
+    // Progress: what Claude Code is doing before and between visible output.
     if (m.type === "system" && m.subtype === "init") {
-      emit({ type: "init", sessionId: m.session_id, model: m.model });
+      emit({ type: "init", sessionId: m.session_id, model: m.model, tools: m.tools?.length || 0 });
+    } else if (m.type === "system" && m.subtype === "status") {
+      emit({ type: "status", status: m.status }); // "requesting" | "compacting" | null
+    } else if (m.type === "system" && m.subtype === "thinking_tokens") {
+      emit({ type: "thinking", tokens: m.estimated_tokens });
+    } else if (m.type === "system" && m.subtype === "api_retry") {
+      emit({ type: "retry", attempt: m.attempt, delayMs: m.retry_delay_ms });
+    } else if (m.type === "system" && m.subtype === "task_started") {
+      emit({ type: "subagent", description: m.description || "" });
+    } else if (m.type === "system" && m.subtype === "compact_boundary") {
+      emit({ type: "status", status: "compacted" });
+    } else if (m.type === "tool_progress" && !m.parent_tool_use_id) {
+      emit({ type: "tool_progress", name: m.tool_name, seconds: m.elapsed_time_seconds });
     } else if (m.type === "stream_event" && !m.parent_tool_use_id) {
       const e = m.event;
       if (e.type === "content_block_delta" && e.delta?.type === "text_delta") emit({ type: "delta", text: e.delta.text });
       if (e.type === "content_block_start" && e.content_block?.type === "text") emit({ type: "text_start" });
+      if (e.type === "content_block_start" && e.content_block?.type === "thinking") emit({ type: "thinking", tokens: null });
     } else if (m.type === "assistant" && !m.parent_tool_use_id) {
       for (const b of m.message?.content || []) {
         if (b.type === "tool_use") emit({ type: "tool", id: b.id, name: b.name, summary: summary(b.input) });
