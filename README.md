@@ -1,8 +1,15 @@
 # Session Atlas
 
-Requires Node 22.14+ and Claude Code. MIT licensed. Run the tests with `npm test`.
+**See what your AI coding sessions actually produced.** Session Atlas reads your Claude Code transcripts, groups
+hundreds of sessions into the ideas they were really about, shows which work returned the most for what it cost, and
+lets you search, read and continue any session. Everything runs on your machine; nothing leaves it.
 
-Local-only dashboard and idea graph over your Claude Code sessions. Nothing leaves your machine.
+<p align="center">
+  <img src="docs/session-atlas-demo.gif" width="560" alt="Animation: 412 Claude Code sessions scatter, gather into 7 idea clusters, then recolour by token yield to show how much spend never merged a PR.">
+</p>
+<p align="center"><sub>Demo data: 412 sessions grouped into 7 ideas, then coloured by token yield.</sub></p>
+
+Requires Node 22.14+ and Claude Code. MIT licensed. Run the tests with `npm test`.
 
 ```bash
 npm install
@@ -61,17 +68,23 @@ Options: `--projects <dir>` (default `~/.claude/projects`), `--out <file>`, `--a
 
 ## Releases
 
-Releases are automatic. Every push to `main` runs [semantic-release](https://semantic-release.gitbook.io/) in GitHub
-Actions (`.github/workflows/release.yml`). It reads [Conventional Commit](https://www.conventionalcommits.org/) messages
-since the last tag and:
+Releases are automatic. Every merge to `main` runs [semantic-release](https://semantic-release.gitbook.io/) in GitHub
+Actions (`.github/workflows/release.yml`). It reads the [Conventional Commit](https://www.conventionalcommits.org/)
+messages since the last tag (pull requests are squash-merged, so that's each PR's title) and:
 
-| Commit message starts with | Release |
+| PR title starts with | Release |
 |---|---|
-| `fix: …` | patch (0.2.0 → 0.2.1) |
-| `feat: …` | minor (0.2.1 → 0.3.0) |
+| `fix: …` | patch (0.3.0 → 0.3.1) |
+| `feat: …` | minor (0.3.1 → 0.4.0) |
 | `feat!: …` or a `BREAKING CHANGE:` footer | major |
 | `docs:`, `chore:`, `refactor:`, `test:`, `ci:` … | no release |
 
-It then updates `CHANGELOG.md` and the version in `package.json`, tags `vX.Y.Z`, and publishes a GitHub Release with
-the notes. Nothing is published to npm. Preview the next release locally with `GITHUB_TOKEN=$(gh auth token) npm run release:dry`.
+It tags `vX.Y.Z` and publishes a GitHub Release with the notes. Nothing is pushed back to `main` and nothing is
+published to npm; [the Releases page](https://github.com/EpicWise/session-atlas/releases) is the changelog. The app reads
+its version from the latest tag. Preview the next release locally with `GITHUB_TOKEN=$(gh auth token) npm run release:dry`.
 
+## Contributing
+
+Found a bug or have an idea? [Open an issue](https://github.com/EpicWise/session-atlas/issues/new/choose).
+`main` is protected: every change goes through a pull request, and the tests must pass before it can merge.
+See [CONTRIBUTING.md](CONTRIBUTING.md).

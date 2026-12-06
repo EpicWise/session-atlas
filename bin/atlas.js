@@ -102,7 +102,7 @@ function buildModel() {
 const { current: currentVersion } = require("../src/version");
 if (flag("no-update-check")) process.env.ATLAS_NO_UPDATE_CHECK = "1";
 const running = currentVersion();
-console.log(`Session Atlas v${running.version}${running.commit ? ` (${running.commit}${running.dirty ? ", local changes" : ""})` : ""}`);
+console.log(`Session Atlas v${running.version}${running.ahead ? `+${running.ahead}` : ""}${running.commit ? ` (${running.commit}${running.dirty ? ", local changes" : ""})` : ""}`);
 const styles = css();
 
 if (args[0] === "serve") {

@@ -1,0 +1,22 @@
+name: Idea or feature request
+description: Suggest something Session Atlas should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The problem or moment where Session Atlas falls short, in your own words.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: How you imagine it working. Sketches or examples welcome.
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Which agents do you use?
+      multiple: true
+      options: [Claude Code, Codex, Cursor, Gemini CLI, Other]

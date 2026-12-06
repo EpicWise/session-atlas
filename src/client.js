@@ -1448,7 +1448,7 @@
     const cur = info?.current || V;
     if (!cur.version) return;
     const link = releaseUrl(cur.repo, cur.version);
-    const chip = `<a ${link ? `href="${link}" target="_blank" rel="noopener"` : ""} title="${esc(`Running v${cur.version}${cur.commit ? ` (${cur.commit}${cur.dirty ? ", local changes" : ""})` : ""}. Opens the release notes.`)}" class="font-mono text-[11px] text-muted border border-line rounded-full px-2 py-0.5 hover:border-ink hover:text-ink">v${esc(cur.version)}${cur.dirty ? "*" : ""}</a>`;
+    const chip = `<a ${link ? `href="${link}" target="_blank" rel="noopener"` : ""} title="${esc(`Running v${cur.version}${cur.commit ? ` (${cur.commit}${cur.dirty ? ", local changes" : ""})` : ""}. Opens the release notes.`)}" class="font-mono text-[11px] text-muted border border-line rounded-full px-2 py-0.5 hover:border-ink hover:text-ink">v${esc(cur.version)}${cur.ahead ? `+${cur.ahead}` : ""}${cur.dirty ? "*" : ""}</a>`;
     let update = "";
     if (info?.updateAvailable) {
       const l = info.latest;
