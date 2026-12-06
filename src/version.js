@@ -12,17 +12,24 @@ const CHECK_EVERY = 60 * 60 * 1000;
 
 const git = (...args) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8", timeout: 60000, stdio: ["ignore", "pipe", "pipe"] }).trim();
 
+// The version is the latest release tag (releases aren't committed back to
+// main, so package.json isn't bumped). Commits since that tag show as "+N".
 function current() {
-  // Read fresh: after an update the file on disk is newer than what was loaded.
+  // Read fresh: after an update the files on disk are newer than what was loaded.
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  let version = pkg.version;
   let commit = null;
   let dirty = false;
+  let ahead = 0;
   try {
     commit = git("rev-parse", "--short", "HEAD");
     dirty = git("status", "--porcelain", "--untracked-files=no") !== "";
+    const tag = git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*");
+    version = tag.replace(/^v/, "");
+    ahead = Number(git("rev-list", "--count", `${tag}..HEAD`)) || 0;
   } catch {}
   const repo = /github\.com[/:]([\w.-]+\/[\w.-]+?)(\.git)?$/.exec(pkg.repository?.url || "")?.[1] || null;
-  return { version: pkg.version, commit, dirty, repo };
+  return { version, ahead, commit, dirty, repo };
 }
 
 // Compare x.y.z versions.
