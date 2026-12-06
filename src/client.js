@@ -777,11 +777,23 @@
 
   function item(it, sid) {
     const t = `<span class="font-mono text-[10px] text-muted">${when(it.ts)}</span>`;
-    if (it.kind === "user")
-      return `<div class="flex justify-end"><div class="max-w-[85%] bg-pampas border border-line rounded-[14px] rounded-br-md px-4 py-3 flex flex-col gap-1.5">
-        <div class="flex items-center justify-between gap-3"><span class="text-[11px] font-semibold text-ink">You</span>${t}</div>
-        <div class="text-sm leading-relaxed text-ink">${md(it.text)}</div>
-        ${it.forkAt && window.ATLAS_TOKEN && !open.agent ? `<button type="button" data-branch="${esc(it.uuid)}" class="self-end btn min-h-[32px] border border-line bg-white text-ink-soft hover:text-ink hover:border-ink">Branch from here</button>` : ""}</div></div>`;
+    if (it.kind === "user") {
+      // "Edit & retry" appears on hover (always on touch screens, and when tabbed to),
+      // with a tooltip that says what it does before you click.
+      const retry =
+        it.forkAt && window.ATLAS_TOKEN && !open.agent
+          ? `<span class="relative group/retry">
+              <button type="button" data-branch="${esc(it.uuid)}" aria-describedby="retry-tip-${esc(it.uuid)}" class="btn min-h-[30px] px-2.5 border border-line bg-white text-ink-soft hover:text-ink hover:border-ink opacity-0 group-hover/msg:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
+                <svg class="w-3.5 h-3.5 mr-1.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>Edit &amp; retry</button>
+              <span id="retry-tip-${esc(it.uuid)}" role="tooltip" class="pointer-events-none invisible opacity-0 group-hover/retry:visible group-hover/retry:opacity-100 group-focus-within/retry:visible group-focus-within/retry:opacity-100 transition-opacity absolute right-0 bottom-full mb-2 z-20 w-72 rounded-lg bg-ink text-white text-xs leading-relaxed px-3 py-2 shadow-lg">
+                Rewrite this message and continue from here. A copy of the session is made up to just before it, so the original conversation stays exactly as it is.
+              </span>
+            </span>`
+          : "";
+      return `<div class="flex justify-end group/msg"><div class="max-w-[85%] bg-pampas border border-line rounded-[14px] rounded-br-md px-4 py-3 flex flex-col gap-1.5">
+        <div class="flex items-center justify-between gap-3"><span class="text-[11px] font-semibold text-ink">You</span><span class="flex items-center gap-2">${retry}${t}</span></div>
+        <div class="text-sm leading-relaxed text-ink">${md(it.text)}</div></div></div>`;
+    }
     if (it.kind === "assistant")
       return `<div class="flex"><div class="max-w-[92%] bg-white border border-line rounded-[14px] rounded-bl-md px-4 py-3 flex flex-col gap-1.5">
         <div class="flex items-center justify-between gap-3"><span class="text-[11px] font-semibold text-ink">Claude${it.model ? ` <span class="font-mono font-normal text-muted">${esc(it.model)}</span>` : ""}</span>${t}</div>
@@ -1145,7 +1157,7 @@
     if (!it) return;
     chat.branch = it.forkAt;
     const note = $("#branchNote");
-    note.innerHTML = `<span>Branching from your prompt of ${esc(when(it.ts))}. The copy keeps everything before it; edit the prompt and send.</span><button type="button" data-branch-cancel class="font-semibold text-ink underline underline-offset-4">Cancel</button>`;
+    note.innerHTML = `<span><strong class="font-semibold text-ink">Edit &amp; retry</strong> from your message of ${esc(when(it.ts))}. Change it below and send: a copy of the session continues from that point, and the original stays as it is.</span><button type="button" data-branch-cancel class="font-semibold text-ink underline underline-offset-4">Cancel</button>`;
     note.classList.remove("hidden");
     note.classList.add("flex");
     $("#chatFork").checked = true;

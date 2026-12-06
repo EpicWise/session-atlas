@@ -17,7 +17,8 @@ With `serve`, each session page can also continue the session:
 - **Open in Terminal** runs `claude --resume <id>` in a new Terminal window (macOS; elsewhere it copies the command).
 - **The message box** continues the session through the Claude Agent SDK. Replies stream in, and every permission prompt
   shows as an Allow once / Allow for this session / Deny card. Nothing skips the prompts.
-- **Branch from here** on any earlier prompt forks the session at that point, so you can rewrite the prompt.
+- **Edit & retry** (on hover over any earlier message of yours) rewrites that message and continues from there in a copy
+  of the session; the original stays as it is.
 - A session written to in the last 2 minutes may still be open in a terminal, so messages and Terminal resumes go to a
   copy (`--fork-session`). Two processes never write the same transcript.
 - Each message re-sends the session's context, so it costs about what the same message would cost in the terminal.
