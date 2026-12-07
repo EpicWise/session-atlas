@@ -461,6 +461,15 @@ function scan(root, { cache = true, cacheFile = CACHE_FILE } = {}) {
     }
   }
   if (cache) saveCache(cacheFile, after);
+  // Resuming a session from another folder leaves a copy of its transcript in
+  // each project folder, under the same id. Keep the copy that ran last.
+  const latest = new Map();
+  for (const s of sessions) {
+    const prev = latest.get(s.id);
+    if (!prev || String(s.last).localeCompare(String(prev.last)) > 0) latest.set(s.id, s);
+  }
+  sessions.length = 0;
+  sessions.push(...latest.values());
   sessions.sort((a, b) => String(b.last).localeCompare(String(a.last)));
   const dirs = new Set();
   sessions.forEach(s => {
