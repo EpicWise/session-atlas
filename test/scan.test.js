@@ -98,3 +98,19 @@ test("the parse cache reuses unchanged sessions and re-reads changed ones", () =
   assert.equal(third.reused, second.reused - 1);
   assert.equal(third.sessions.find(s => s.id === "s-tests").lastPrompt, "One more thing");
 });
+
+test("a session file in two project folders counts once, keeping the newer copy", () => {
+  const fs = require("fs");
+  const dir = makeProjects();
+  // Resuming a session from another folder leaves a copy of its transcript in each.
+  const original = path.join(dir, "-work-demo", "s-tests.jsonl");
+  const copy = path.join(dir, "-work-moved", "s-tests.jsonl");
+  fs.mkdirSync(path.dirname(copy), { recursive: true });
+  fs.copyFileSync(original, copy);
+  fs.appendFileSync(copy, JSON.stringify({ type: "user", uuid: "y", timestamp: new Date().toISOString(), message: { role: "user", content: [{ type: "text", text: "Carry on here" }] } }) + "\n");
+  const { sessions: all } = scan(dir, { cache: false });
+  const copies = all.filter(s => s.id === "s-tests");
+  assert.equal(copies.length, 1);
+  assert.equal(copies[0].lastPrompt, "Carry on here");
+  assert.equal(all.length, 12);
+});
