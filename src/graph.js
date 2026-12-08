@@ -42,7 +42,12 @@ function humanBranch(b) {
     .trim();
 }
 
-function build({ sessions, decisions }, { now = Date.now(), merged = new Set() } = {}) {
+function build({ sessions, decisions }, { now = Date.now(), merged = new Set(), open = new Set(), closed = new Set() } = {}) {
+  // What GitHub says about a PR: "merged", "open", "closed" (without merging), or
+  // null when it wasn't asked (no gh, no access). A merge run inside the session
+  // counts as merged even before GitHub is asked.
+  const prState = url => (merged.has(url) ? "merged" : open.has(url) ? "open" : closed.has(url) ? "closed" : null);
+  const mergedIn = s => s.prsMerged > 0 || s.prs.some(p => prState(p.url) === "merged");
   const N = sessions.length;
   const byId = new Map(sessions.map(s => [s.id, s]));
   const g = new Graph({ multi: false, type: "undirected" });
@@ -162,7 +167,13 @@ function build({ sessions, decisions }, { now = Date.now(), merged = new Set() }
       const last = list.reduce((m, s) => (s.last > m ? s.last : m), "");
       const commits = list.reduce((n, s) => n + s.commits, 0);
       const prs = list.reduce((n, s) => n + s.prs.length, 0);
-      const merged = list.some(s => s.prsMerged > 0 || /\bmerged\b/i.test(`${s.lastPrompt} ${s.lastAssistant}`));
+      const merged = list.some(s => mergedIn(s) || /\bmerged\b/i.test(`${s.lastPrompt} ${s.lastAssistant}`));
+      const states = list.flatMap(s => s.prs.map(p => prState(p.url)));
+      // Every PR is known to be closed without merging: the idea was dropped, not shipped.
+      const allClosed = states.length > 0 && states.every(x => x === "closed");
+      // An opened PR only counts as shipped when GitHub wasn't asked; once it was,
+      // only a merge does.
+      const unknownPr = states.some(x => x === null);
       const edits = list.reduce((n, s) => n + Object.keys(s.edits).length, 0);
       const linkedDecisions = decisionsFor(list);
       const open = linkedDecisions.filter(d => d.open).length;
@@ -170,7 +181,12 @@ function build({ sessions, decisions }, { now = Date.now(), merged = new Set() }
       // anything left the branch.
       const lastWeek = list.filter(s => age(s.last, now) <= 7);
       let stage;
-      if (age(last, now) > 10) stage = merged || prs > 0 ? "shipped" : "cooling";
+      if (age(last, now) > 10) {
+        if (merged) stage = "shipped";
+        else if (allClosed) stage = "closed";
+        else if (states.some(x => x === "open")) stage = "review";
+        else stage = unknownPr ? "shipped" : "cooling";
+      }
       else if (lastWeek.some(s => s.prs.length)) stage = "review";
       else if (lastWeek.some(s => s.commits || Object.keys(s.edits).length)) stage = "building";
       else stage = "exploring";
@@ -244,7 +260,11 @@ function build({ sessions, decisions }, { now = Date.now(), merged = new Set() }
       const edited = Object.keys(s.edits).length;
       if (edited && !s.commits) signals.push({ w: 2, label: "Uncommitted edits" });
       if (s.tokens > 3e6 && !s.commits && !s.prs.length) signals.push({ w: 1.5, label: "Heavy, nothing shipped" });
-      if (s.prs.length && !s.prsMerged) signals.push({ w: 1, label: "PR open" });
+      if (!mergedIn(s)) {
+        const st = s.prs.map(p => prState(p.url));
+        if (st.some(x => x === "open" || x === null)) signals.push({ w: 1, label: "PR open" });
+        else if (st.some(x => x === "closed")) signals.push({ w: 1, label: "PR closed, not merged" });
+      }
       const strength = signals.reduce((n, x) => n + x.w, 0);
       return { s, signals, score: strength * Math.exp(-age(s.last, now) / 4) };
     })

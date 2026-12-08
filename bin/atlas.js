@@ -11,7 +11,7 @@ const { execFileSync } = require("child_process");
 const { scan } = require("../src/scan");
 const { build } = require("../src/graph");
 const { render } = require("../src/render");
-const { mergedPrs } = require("../src/github");
+const { prStates } = require("../src/github");
 
 const args = process.argv.slice(2);
 const flag = name => args.includes(`--${name}`);
@@ -86,13 +86,13 @@ function buildModel() {
   }
   const data = scan(source);
   console.log(`Scanned ${data.sessions.length} sessions, ${data.decisions.length} decisions (${Date.now() - t0} ms)`);
-  let merged = new Set();
+  let prs = {};
   if (!flag("no-gh")) {
-    const m = mergedPrs(data.sessions);
-    merged = m.merged;
-    console.log(`Merged PRs: ${m.merged.size} known across ${m.reposChecked}/${m.reposTotal} repos (via gh)`);
+    const m = prStates(data.sessions);
+    prs = { merged: m.merged, open: m.open, closed: m.closed };
+    console.log(`PRs via gh: ${m.merged.size} merged, ${m.open.size} open, ${m.closed.size} closed across ${m.reposChecked}/${m.reposTotal} repos`);
   }
-  const model = build(data, { merged });
+  const model = build(data, prs);
   // Conversation text stays on the server for search; it is never put in the page.
   model.texts = new Map(data.sessions.map(s => [s.id, s.searchText || ""]));
   console.log(`Graph: ${model.graph.nodes} nodes, ${model.graph.edges} edges → ${model.clusters.length} idea clusters`);

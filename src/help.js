@@ -40,7 +40,8 @@ const HELP = {
         "<b>Waiting on you (2.5):</b> Claude's last reply ends with a question.",
         "<b>Uncommitted edits (2):</b> files were edited but nothing was committed.",
         "<b>Heavy, nothing shipped (1.5):</b> over 3M tokens with no commit or PR.",
-        "<b>PR open (1):</b> a PR was opened and no merge was seen.",
+        "<b>PR open (1):</b> a PR was opened and no merge was seen (or GitHub wasn't asked).",
+        "<b>PR closed, not merged (1):</b> GitHub says every PR the session opened was closed without merging.",
       ])}
       ${h("SCORE")}
       <p class="m-0">Sum of the weights × e<sup>−days since last activity / 4</sup>, so a session's score halves about every 3 days. Sessions with fewer than 2 prompts are skipped. The top 4 are shown.</p>
@@ -54,14 +55,15 @@ const HELP = {
       <p class="m-0">The title of the most connected session in the group.</p>
       ${h("STAGE")}
       ${li([
-        "<b>Shipped:</b> no activity for 10+ days, and a PR was opened or a merge was seen.",
+        "<b>Shipped:</b> no activity for 10+ days, and a PR merged (or, without <code>gh</code>, a PR was opened).",
+        "<b>Closed unmerged:</b> no activity for 10+ days, and every PR was closed without merging.",
         "<b>Cooling:</b> no activity for 10+ days and nothing shipped.",
         "<b>In review:</b> a PR was opened in the last 7 days.",
         "<b>Building:</b> commits or file edits in the last 7 days.",
         "<b>Exploring:</b> recent sessions, but only talk: no edits, commits or PRs.",
       ])}
       ${h("KEEP IN MIND")}
-      <p class="m-0">Merge status isn't read from GitHub yet, so "Shipped" means a PR existed, not that it landed.</p>`,
+      <p class="m-0">PR status comes from GitHub through your <code>gh</code> login. An idea with a PR still open after 10 quiet days stays "In review". With <code>--no-gh</code> or no access to the repo, "Shipped" only means a PR existed, not that it landed.</p>`,
   },
   decisions: {
     title: "Decision log",
