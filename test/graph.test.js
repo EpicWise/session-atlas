@@ -72,3 +72,12 @@ test("the resume queue tells a closed PR from an open one", () => {
   assert.ok(!reasons({ closed: new Set([PR7]) }).includes("PR open"));
   assert.ok(!reasons({ merged: new Set([PR7]) }).some(r => r.startsWith("PR")));
 });
+
+test("each session carries its PRs by state, and the week's closed count", () => {
+  const m = build(scan(makeProjects(), { cache: false }), { closed: new Set([PR7]) });
+  const s = m.sessions.find(x => x.id === "s-login");
+  assert.equal(s.prsClosed, 1);
+  assert.equal(s.prsMerged, 0);
+  assert.equal(s.prsOpen, 0);
+  assert.equal(m.kpis.closed7, 1);
+});

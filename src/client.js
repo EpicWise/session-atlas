@@ -94,7 +94,7 @@
       tile("Est. spend · 7d", `$${Math.round(k.spend7).toLocaleString()}`, `$${Math.round(k.spend).toLocaleString()} all-time · ${num(k.tokens7)} tokens`, "#sessions?range=7d&sort=cost"),
       tile("Subagents · 7d", k.subagents7, `${k.subagents} all-time`, "#sessions?range=7d&sort=subagents"),
       tile("Projects · 7d", k.repos7, k.topRepo7 ? `most: ${esc(cut(k.topRepo7, 22))}` : "—", "#sessions?range=7d&sort=project"),
-      tile("PRs · 7d", k.prs7, `${k.merged7} merged · ${k.commits7} commits`, "#sessions?range=7d&only=prs"),
+      tile("PRs · 7d", k.prs7, `${k.merged7} merged${k.closed7 ? ` · ${k.closed7} closed` : ""} · ${k.commits7} commits`, "#sessions?range=7d&only=prs"),
       tile("Open decisions", k.openDecisions, `${k.clusters} idea clusters`, "#overview?to=decisions", true),
     ].join("");
   }
@@ -991,7 +991,13 @@
   // Every session, filterable and sortable. Filters live in the URL so the
   // number tiles can link straight to a view, and Back works.
   const yieldClass = new Map((A.yield?.sessions?.items || []).map(i => [i.id, i.cls]));
-  const SORTS = { recent: "Most recent", cost: "Most expensive", yield: "Best yield", subagents: "Most subagents", project: "By project" };
+  const SORTS = { recent: "Most recent", cost: "Most expensive", yield: "Best yield", subagents: "Most subagents", project: "By project", merge: "Lowest merge rate" };
+  // Of the PRs GitHub has settled (merged or closed), the share that merged.
+  // null when none are settled yet: open, or state unknown without gh.
+  const mergeRate = s => {
+    const settled = (s.prsMerged || 0) + (s.prsClosed || 0);
+    return settled ? s.prsMerged / settled : null;
+  };
   let listShown = 80;
 
   function dayLabel(ts) {
@@ -1009,7 +1015,7 @@
     const idea = s.cluster && clusters.get(s.cluster);
     const branch = s.branches[s.branches.length - 1];
     const meta = [s.repo, branch, idea ? `idea: ${cut(idea.name, 40)}` : ""].filter(Boolean).join(" · ");
-    const prs = s.prs.length ? `${s.prsMerged || 0}/${s.prs.length} PRs merged` : s.commits ? `${s.commits} commits` : s.edits ? `${s.edits} files` : `${s.prompts} prompts`;
+    const prs = s.prs.length ? `${s.prsMerged || 0}/${s.prs.length} PRs merged${s.prsClosed ? ` · ${s.prsClosed} closed` : ""}` : s.commits ? `${s.commits} commits` : s.edits ? `${s.edits} files` : `${s.prompts} prompts`;
     return `<div data-row="${s.id}" class="group grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 items-center rounded-[10px] px-3 py-3 border-b border-line-soft hover:bg-pampas-50 cursor-pointer">
       <div class="flex flex-col gap-1 min-w-0">
         <a href="#session/${s.id}" class="text-sm font-semibold text-ink leading-snug truncate hover:underline underline-offset-4">${esc(s.title)}</a>
@@ -1041,6 +1047,7 @@
       if (project && s.repo !== project) return false;
       if (only === "prs" && !s.prs.length) return false;
       if (only === "edits" && !s.edits) return false;
+      if (only === "unmerged" && !((s.prsClosed || 0) > (s.prsMerged || 0))) return false;
       if (toks.length && !hasAll([s.title, s.repo, ...s.branches, ...s.tickets, ...s.files, s.firstPrompt, s.lastPrompt].join(" ").toLowerCase(), toks)) return false;
       return true;
     });
@@ -1050,6 +1057,13 @@
       yield: (a, b) => (b.work || 0) / Math.max(b.cost || 0, 0.01) - (a.work || 0) / Math.max(a.cost || 0, 0.01),
       subagents: (a, b) => b.subagents - a.subagents,
       project: (a, b) => a.repo.localeCompare(b.repo) || String(b.last).localeCompare(String(a.last)),
+      // Lowest share merged first, more closed PRs first among equals; sessions
+      // with nothing settled go last.
+      merge: (a, b) => {
+        const ra = mergeRate(a), rb = mergeRate(b);
+        if (ra === null || rb === null) return (ra === null) - (rb === null) || String(b.last).localeCompare(String(a.last));
+        return ra - rb || (b.prsClosed || 0) - (a.prsClosed || 0);
+      },
     }[sort];
     list.sort(by);
 
@@ -1067,7 +1081,7 @@
       <label class="flex items-center gap-2 text-xs text-muted"><span>Project</span>
         <select data-param="project" class="bg-white border border-line rounded-[10px] min-h-[40px] px-2 text-[13px] text-ink"><option value="">All projects</option>${repos.map(r => `<option ${r === project ? "selected" : ""} value="${esc(r)}">${esc(r)}</option>`).join("")}</select></label>
       <label class="flex items-center gap-2 text-xs text-muted"><span>Show</span>
-        <select data-param="only" class="bg-white border border-line rounded-[10px] min-h-[40px] px-2 text-[13px] text-ink"><option value="">All sessions</option><option ${only === "prs" ? "selected" : ""} value="prs">With PRs</option><option ${only === "edits" ? "selected" : ""} value="edits">That edited files</option></select></label>
+        <select data-param="only" class="bg-white border border-line rounded-[10px] min-h-[40px] px-2 text-[13px] text-ink"><option value="">All sessions</option><option ${only === "prs" ? "selected" : ""} value="prs">With PRs</option><option ${only === "edits" ? "selected" : ""} value="edits">That edited files</option><option ${only === "unmerged" ? "selected" : ""} value="unmerged">Closed more PRs than merged</option></select></label>
       <label class="flex items-center gap-2 text-xs text-muted"><span>Sort</span>
         <select data-param="sort" class="bg-white border border-line rounded-[10px] min-h-[40px] px-2 text-[13px] text-ink">${Object.entries(SORTS).map(([k, v]) => `<option ${k === sort ? "selected" : ""} value="${k}">${v}</option>`).join("")}</select></label>`;
     $("#sessionsSummary").textContent = `${list.length} of ${A.sessions.length} sessions · $${Math.round(total).toLocaleString()} estimated`;
@@ -1083,7 +1097,7 @@
     }
     $("#sessionsList").innerHTML =
       rows.join("") ||
-      `<div class="px-3 py-10 text-center text-sm text-muted">No sessions match these filters. <button type="button" data-set="reset" class="underline underline-offset-4 text-ink">Clear filters</button></div>`;
+      `<div class="px-3 py-10 text-center text-sm text-muted">${only === "unmerged" ? (A.sessions.some(s => s.prsMerged || s.prsClosed) ? "No session here closed more PRs than it merged." : "PR states come from GitHub through <code>gh</code>, and none are known yet.") : "No sessions match these filters."} <button type="button" data-set="reset" class="underline underline-offset-4 text-ink">Clear filters</button></div>`;
     $("#sessionsMore").innerHTML = list.length > listShown ? `<button type="button" data-more class="btn border border-line bg-white text-ink hover:border-ink">Show ${Math.min(80, list.length - listShown)} more of ${list.length - listShown}</button>` : "";
   }
 

@@ -285,12 +285,14 @@ function build({ sessions, decisions }, { now = Date.now(), merged = new Set(), 
   for (const s of sessions) {
     const c = costOf(s.byModel);
     const prsMerged = s.prs.filter(p => merged.has(p.url)).length;
+    const prsClosed = s.prs.filter(p => prState(p.url) === "closed").length;
+    const prsOpen = s.prs.filter(p => prState(p.url) === "open").length;
     const files = Object.keys(s.edits).length;
     // Useful work units: file edited 1, commit 3, PR opened 5, PR merged +5.
     const work = files + 3 * s.commits + 5 * s.prs.length + 5 * prsMerged;
     // Research and planning: nothing produced, and mostly reading or talking.
     const exploratory = !files && !s.commits && !s.prs.length && (s.readCalls >= 0.5 * s.toolCalls || s.toolCalls < 3);
-    per.set(s.id, { cost: c.usd, topTierShare: c.topTierShare, unpriced: c.unpriced, estimated: c.estimated, work, files, prsMerged, exploratory });
+    per.set(s.id, { cost: c.usd, topTierShare: c.topTierShare, unpriced: c.unpriced, estimated: c.estimated, work, files, prsMerged, prsClosed, prsOpen, exploratory });
   }
 
   const item = (id, kind, label, list) => {
@@ -353,6 +355,7 @@ function build({ sessions, decisions }, { now = Date.now(), merged = new Set(), 
     spend: sum(sessions, s => per.get(s.id).cost),
     spend7: sum(week, s => per.get(s.id).cost),
     merged7: sum(week, s => per.get(s.id).prsMerged),
+    closed7: sum(week, s => per.get(s.id).prsClosed),
     subagents: sum(sessions, s => s.subagents),
     subagents7: sum(week, s => s.subagents),
     repos7: new Set(week.map(s => s.repo)).size,
@@ -390,6 +393,8 @@ function build({ sessions, decisions }, { now = Date.now(), merged = new Set(), 
     cost: per.get(s.id).cost,
     work: per.get(s.id).work,
     prsMerged: per.get(s.id).prsMerged,
+    prsClosed: per.get(s.id).prsClosed,
+    prsOpen: per.get(s.id).prsOpen,
     exploratory: per.get(s.id).exploratory,
     spawnedFrom: s.spawnedFrom || null,
     cluster: clusterOf.get(s.id) || null,
