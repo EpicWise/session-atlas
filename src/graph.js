@@ -47,6 +47,9 @@ function build({ sessions, decisions }, { now = Date.now(), merged = new Set(), 
   // null when it wasn't asked (no gh, no access). A merge run inside the session
   // counts as merged even before GitHub is asked.
   const prState = url => (merged.has(url) ? "merged" : open.has(url) ? "open" : closed.has(url) ? "closed" : null);
+  // "merged", but not "not merged", "isn't merged", "unmerged" or "merged yet?".
+  const saysMerged = text =>
+    /\bmerged\b/i.test(text) && !/(?:\b(?:not|never)|n't)\s+(?:been\s+|yet\s+)?merged\b|\bunmerged\b|\bmerged(?:\s+yet)?\?/i.test(text);
   const mergedIn = s => s.prsMerged > 0 || s.prs.some(p => prState(p.url) === "merged");
   const N = sessions.length;
   const byId = new Map(sessions.map(s => [s.id, s]));
@@ -167,8 +170,11 @@ function build({ sessions, decisions }, { now = Date.now(), merged = new Set(), 
       const last = list.reduce((m, s) => (s.last > m ? s.last : m), "");
       const commits = list.reduce((n, s) => n + s.commits, 0);
       const prs = list.reduce((n, s) => n + s.prs.length, 0);
-      const merged = list.some(s => mergedIn(s) || /\bmerged\b/i.test(`${s.lastPrompt} ${s.lastAssistant}`));
       const states = list.flatMap(s => s.prs.map(p => prState(p.url)));
+      // GitHub is the authority for PRs it knows. The last messages saying
+      // "merged" only count for ideas with no PR state from GitHub (no gh, no
+      // access, or a merge done without a PR).
+      const merged = list.some(mergedIn) || (!states.some(x => x !== null) && list.some(s => saysMerged(`${s.lastPrompt} ${s.lastAssistant}`)));
       // Every PR is known to be closed without merging: the idea was dropped, not shipped.
       const allClosed = states.length > 0 && states.every(x => x === "closed");
       // An opened PR only counts as shipped when GitHub wasn't asked; once it was,
@@ -289,7 +295,8 @@ function build({ sessions, decisions }, { now = Date.now(), merged = new Set(), 
     const prsOpen = s.prs.filter(p => prState(p.url) === "open").length;
     const files = Object.keys(s.edits).length;
     // Useful work units: file edited 1, commit 3, PR opened 5, PR merged +5.
-    const work = files + 3 * s.commits + 5 * s.prs.length + 5 * prsMerged;
+    // A PR GitHub says was closed without merging earns nothing.
+    const work = files + 3 * s.commits + 5 * (s.prs.length - prsClosed) + 5 * prsMerged;
     // Research and planning: nothing produced, and mostly reading or talking.
     const exploratory = !files && !s.commits && !s.prs.length && (s.readCalls >= 0.5 * s.toolCalls || s.toolCalls < 3);
     per.set(s.id, { cost: c.usd, topTierShare: c.topTierShare, unpriced: c.unpriced, estimated: c.estimated, work, files, prsMerged, prsClosed, prsOpen, exploratory });
