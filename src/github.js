@@ -1,17 +1,31 @@
-// Which PRs from the transcripts were actually merged, asked of GitHub through
-// the person's own `gh` login. One call per repository, cached in
-// ~/.session-atlas/merged-prs.json. Startup never waits on GitHub once there is
-// a cached answer: stale answers are used straight away and refreshed in the
-// background for next time. Without `gh`, nothing is marked merged.
+// Where each PR from the transcripts ended up (open, merged or closed without
+// merging), asked of GitHub through the person's own `gh` login. One call per
+// repository, cached in ~/.session-atlas/pr-states.json. Startup never waits on
+// GitHub once there is a cached answer: stale answers are used straight away and
+// refreshed in the background for next time. Without `gh`, no state is known.
 
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFile, execFileSync } = require("child_process");
 
-const CACHE = path.join(os.homedir(), ".session-atlas", "merged-prs.json");
+const CACHE = path.join(os.homedir(), ".session-atlas", "pr-states.json");
 const MAX_AGE = 60 * 60 * 1000;
-const ARGS = repo => ["pr", "list", "--repo", repo, "--state", "merged", "--limit", "1000", "--json", "url"];
+const ARGS = repo => ["pr", "list", "--repo", repo, "--state", "all", "--limit", "2000", "--json", "url,state"];
+const STATES = ["open", "merged", "closed"];
+
+// gh answers [{ url, state: "OPEN" | "MERGED" | "CLOSED" }]; kept as url lists per state.
+function byState(list) {
+  const out = { open: [], merged: [], closed: [] };
+  for (const p of list) {
+    const k = String(p.state || "").toLowerCase();
+    if (out[k] && p.url) out[k].push(p.url);
+  }
+  return out;
+}
+
+// A cache entry from before states were kept (a bare url list) is not trusted.
+const valid = entry => entry && !Array.isArray(entry) && STATES.every(k => Array.isArray(entry[k]));
 
 function readCache() {
   try {
@@ -36,7 +50,8 @@ function reposOf(sessions) {
 
 const fetchSync = repo => {
   try {
-    return JSON.parse(execFileSync("gh", ARGS(repo), { encoding: "utf8", timeout: 20000, stdio: ["ignore", "pipe", "ignore"] })).map(p => p.url);
+    const list = JSON.parse(execFileSync("gh", ARGS(repo), { encoding: "utf8", timeout: 20000, stdio: ["ignore", "pipe", "ignore"] }));
+    return byState(list);
   } catch {
     return null; // gh missing, logged out, or no access to this repo
   }
@@ -46,7 +61,7 @@ const fetchAsync = repo =>
   new Promise(resolve =>
     execFile("gh", ARGS(repo), { encoding: "utf8", timeout: 20000 }, (err, out) => {
       try {
-        resolve(err ? null : JSON.parse(out).map(p => p.url));
+        resolve(err ? null : byState(JSON.parse(out)));
       } catch {
         resolve(null);
       }
@@ -60,34 +75,36 @@ function refreshInBackground(repos, known) {
   Promise.all(repos.map(async r => [r, await fetchAsync(r)]))
     .then(results => {
       const next = { ...known };
-      for (const [r, urls] of results) if (urls) next[r] = urls;
+      for (const [r, states] of results) if (states) next[r] = states;
       writeCache(next);
     })
     .finally(() => (refreshing = false));
 }
 
-function mergedPrs(sessions) {
+function prStates(sessions) {
   const repos = reposOf(sessions);
   const cache = readCache();
-  const known = { ...cache.repos };
+  const known = {};
+  for (const [r, entry] of Object.entries(cache.repos || {})) if (valid(entry)) known[r] = entry;
 
   // Only repos never seen before are fetched before returning.
+  let fetched = false;
   for (const r of repos) {
     if (known[r]) continue;
-    const urls = fetchSync(r);
-    if (urls) known[r] = urls;
+    const states = fetchSync(r);
+    if (states) (known[r] = states), (fetched = true);
   }
-  if (repos.some(r => known[r] && !cache.repos[r])) writeCache(known);
+  if (fetched) writeCache(known);
   if (Date.now() - cache.at > MAX_AGE && repos.length) refreshInBackground(repos, known);
 
-  const merged = new Set();
+  const out = { open: new Set(), merged: new Set(), closed: new Set() };
   let checked = 0;
   for (const r of repos) {
     if (!known[r]) continue;
     checked++;
-    known[r].forEach(u => merged.add(u));
+    for (const k of STATES) known[r][k].forEach(u => out[k].add(u));
   }
-  return { merged, reposChecked: checked, reposTotal: repos.length };
+  return { ...out, reposChecked: checked, reposTotal: repos.length };
 }
 
-module.exports = { mergedPrs };
+module.exports = { prStates, byState };

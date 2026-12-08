@@ -35,3 +35,40 @@ test("headline numbers are computed", () => {
   assert.equal(model.kpis.sessions, 12);
   assert.ok(model.kpis.spend > 0);
 });
+
+// PR state from GitHub: merged ships an idea, closed-unmerged does not.
+const PR7 = "https://github.com/acme/demo/pull/7";
+const later = Date.now() + 20 * 86400000; // every session is now 20+ days quiet
+const stageWith = states => {
+  const m = build(scan(makeProjects(), { cache: false }), { now: later, ...states });
+  return m.clusters.find(c => c.sessions.includes("s-login")).stage;
+};
+
+test("an idea whose PR merged is shipped", () => {
+  assert.equal(stageWith({ merged: new Set([PR7]) }), "shipped");
+});
+
+test("an idea whose only PR was closed without merging is not shipped", () => {
+  assert.equal(stageWith({ closed: new Set([PR7]) }), "closed");
+});
+
+test("an idea with a PR still open after going quiet stays in review", () => {
+  assert.equal(stageWith({ open: new Set([PR7]) }), "review");
+});
+
+test("without GitHub, an opened PR still counts as shipped", () => {
+  assert.equal(stageWith({}), "shipped");
+});
+
+test("the resume queue tells a closed PR from an open one", () => {
+  const reasons = states => {
+    const data = scan(makeProjects(), { cache: false });
+    data.sessions.find(s => s.id === "s-login").prompts = 3; // the queue skips one-prompt sessions
+    const m = build(data, states);
+    return m.resume.find(r => r.id === "s-login")?.reasons || [];
+  };
+  assert.ok(reasons({ open: new Set([PR7]) }).includes("PR open"));
+  assert.ok(reasons({ closed: new Set([PR7]) }).includes("PR closed, not merged"));
+  assert.ok(!reasons({ closed: new Set([PR7]) }).includes("PR open"));
+  assert.ok(!reasons({ merged: new Set([PR7]) }).some(r => r.startsWith("PR")));
+});

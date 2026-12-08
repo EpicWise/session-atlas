@@ -29,6 +29,7 @@
     ["building", "Building"],
     ["review", "In review"],
     ["shipped", "Shipped"],
+    ["closed", "Closed unmerged"],
     ["cooling", "Cooling"],
   ];
 
