@@ -81,3 +81,29 @@ test("each session carries its PRs by state, and the week's closed count", () =>
   assert.equal(s.prsOpen, 0);
   assert.equal(m.kpis.closed7, 1);
 });
+
+test("a PR closed without merging earns no yield credit", () => {
+  const work = states => build(scan(makeProjects(), { cache: false }), states).sessions.find(s => s.id === "s-login").work;
+  assert.equal(work({ open: new Set([PR7]) }) - work({ closed: new Set([PR7]) }), 5);
+  assert.equal(work({ merged: new Set([PR7]) }) - work({ open: new Set([PR7]) }), 5);
+});
+
+test("a reply saying 'merged' doesn't override GitHub, and negations don't count", () => {
+  const stageSaying = (text, states) => {
+    const data = scan(makeProjects(), { cache: false });
+    for (const s of data.sessions) s.lastAssistant = text;
+    return build(data, { now: later, ...states }).clusters.find(c => c.sessions.includes("s-login")).stage;
+  };
+  assert.equal(stageSaying("All merged.", { closed: new Set([PR7]) }), "closed");
+
+  // An idea with no PRs: only the text can say it shipped.
+  const noPrStage = text => {
+    const data = scan(makeProjects(), { cache: false });
+    for (const s of data.sessions) (s.lastAssistant = text), (s.prs = []);
+    return build(data, { now: later }).clusters.find(c => c.sessions.includes("s-login")).stage;
+  };
+  assert.equal(noPrStage("Merged into main."), "shipped");
+  for (const t of ["It's not merged yet.", "This hasn't been merged.", "Is it merged?", "Left it unmerged."]) {
+    assert.equal(noPrStage(t), "cooling", t);
+  }
+});

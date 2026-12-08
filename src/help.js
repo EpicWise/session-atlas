@@ -14,7 +14,7 @@ const HELP = {
       ${h("HOW IT'S COMPUTED")}
       ${li([
         "<b>Across: estimated cost.</b> Every response's tokens, counted once, priced per model at Anthropic API rates: input, cache writes (1.25× or 2× input), cache reads and output. Subagents included. Prices can be overridden in <code>~/.session-atlas/pricing.json</code>. On a subscription plan this is the equivalent API cost, not your bill.",
-        "<b>Useful work units:</b> file edited 1, commit 3, PR opened 5, PR merged +5. Merges are checked on GitHub through your <code>gh</code> login.",
+        "<b>Useful work units:</b> file edited 1, commit 3, PR opened 5, PR merged +5. A PR closed without merging earns nothing. PR status is checked on GitHub through your <code>gh</code> login.",
         "<b>Up: yield</b> = work ÷ cost. Without a value, <b>1 = your median</b> for productive work, so above the line beats your typical return per dollar. Enter what one unit is worth (\"1 unit = $\") to make the line a real break-even.",
         "<b>Bubble size</b> = spend. The dashed vertical line is the median cost.",
       ])}
