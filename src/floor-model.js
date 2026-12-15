@@ -12,6 +12,7 @@
   var GAP = 2;        // space between rooms
   var MARGIN = 2;     // plane margin
   var MAX_COLS = 4;
+  var HUB_R = 4;      // central hub radius
 
   function roomSize(n) {
     var cols = Math.max(1, Math.min(MAX_COLS, Math.ceil(Math.sqrt(n))));
@@ -47,19 +48,22 @@
       s.cols = sz.cols;
     });
 
-    // shelf packing: rows of rooms, lead first, sized to come out roughly square
-    var area = specs.reduce(function (n, s) { return n + (s.w + GAP) * (s.h + GAP); }, 0);
-    var widest = specs.reduce(function (n, s) { return Math.max(n, s.w); }, 0);
-    var rowMax = Math.max(widest, Math.ceil(Math.sqrt(area) * 1.2));
-    var x = MARGIN, y = MARGIN, rowH = 0, usedW = 0;
-    specs.forEach(function (s) {
-      if (x > MARGIN && x + s.w > MARGIN + rowMax) { x = MARGIN; y += rowH + GAP; rowH = 0; }
-      s.x = x; s.y = y;
-      x += s.w + GAP;
-      rowH = Math.max(rowH, s.h);
-      usedW = Math.max(usedW, s.x + s.w);
+    // rooms sit on a ring around a central hub, lead at the top. The ring radius
+    // keeps neighbouring rooms (each inside its bounding circle) apart and the
+    // whole ring clear of the hub, so it grows outward as rooms are added.
+    var n = specs.length;
+    var maxDiag = specs.reduce(function (m, s) { return Math.max(m, Math.hypot(s.w, s.h)); }, 0);
+    var ring = HUB_R + maxDiag / 2 + GAP;
+    if (n > 1) ring = Math.max(ring, (maxDiag + GAP) / (2 * Math.sin(Math.PI / n)));
+    var ext = 0;
+    specs.forEach(function (s, i) {
+      var ang = -Math.PI / 2 + (2 * Math.PI * i) / n;
+      s.cx = n === 1 ? 0 : ring * Math.cos(ang);
+      s.cy = n === 1 ? -ring : ring * Math.sin(ang);
+      ext = Math.max(ext, Math.abs(s.cx) + s.w / 2, Math.abs(s.cy) + s.h / 2);
     });
-    var side = Math.max(usedW, y + rowH) + MARGIN;
+    var side = 2 * (ext + MARGIN), mid = side / 2;
+    specs.forEach(function (s) { s.x = mid + s.cx - s.w / 2; s.y = mid + s.cy - s.h / 2; });
 
     var rooms = specs.map(function (s) {
       return {
@@ -70,7 +74,9 @@
         })
       };
     });
-    return { plane: { w: side, h: side }, rooms: rooms };
+    var lead = rooms[0];
+    lead.spot = { x: lead.x + lead.w / 2, y: lead.y + lead.h / 2 };
+    return { plane: { w: side, h: side }, hub: { x: mid, y: mid, r: HUB_R }, rooms: rooms };
   }
 
   function playback(tl, opts) {
