@@ -29,6 +29,70 @@ function firstPrompt(records) {
 
 const isTeammate = meta => meta.taskKind === "in_process_teammate";
 
+const textOf = c => (typeof c === "string" ? c : Array.isArray(c) ? c.filter(b => b?.type === "text").map(b => b.text).join("\n") : "");
+const msOf = r => (r.timestamp ? Date.parse(r.timestamp) : NaN);
+
+// When each subagent reported back to whoever spawned it: spawn tool-use id ->
+// sorted times (ms). Only records in the spawner's own file count.
+//  - foreground: the tool_result for the spawn (not the "Async agent launched" ack)
+//  - background: each delivered <task-notification> user message naming the spawn
+// queue-operation records are only the enqueue, never the delivery.
+function handbacksOf(sources, bySpawn) {
+  const spawner = new Map(); // spawn id -> agent id whose file made the call
+  const found = []; // { id, agent, ms }
+  for (const src of sources) {
+    const answered = new Set();
+    for (const r of src.records) {
+      if (r.type === "assistant") {
+        for (const b of blocksOf(r)) if (b.type === "tool_use" && bySpawn.has(b.id) && !spawner.has(b.id)) spawner.set(b.id, src.id);
+      }
+      if (r.type !== "user") continue;
+      const ms = msOf(r);
+      if (Number.isNaN(ms)) continue;
+      for (const b of blocksOf(r)) {
+        if (b.type !== "tool_result" || !bySpawn.has(b.tool_use_id) || answered.has(b.tool_use_id)) continue;
+        if (textOf(b.content).trimStart().startsWith("Async agent launched")) continue;
+        answered.add(b.tool_use_id);
+        found.push({ id: b.tool_use_id, agent: src.id, ms });
+      }
+      const text = textOf(r.message?.content);
+      if (!text.includes("<task-notification>")) continue;
+      for (const [, id] of text.matchAll(/<tool-use-id>([^<]*)<\/tool-use-id>/g)) {
+        if (bySpawn.has(id)) found.push({ id, agent: src.id, ms });
+      }
+    }
+  }
+  const out = new Map(); // spawn id -> { parent, times }
+  for (const h of found) {
+    if (spawner.get(h.id) !== h.agent) continue;
+    if (!out.has(h.id)) out.set(h.id, { parent: h.agent, times: [] });
+    out.get(h.id).times.push(h.ms);
+  }
+  for (const v of out.values()) v.times.sort((a, b) => a - b);
+  return out;
+}
+
+// Split an agent's record times at each handback: records at or before
+// handback k belong to span k; records after the last one form an open span.
+function spansOf(times, handbacks) {
+  const groups = [];
+  let k = 0;
+  let cur = null;
+  const sorted = [...times].sort((a, b) => a - b);
+  for (const ms of sorted) {
+    let g = k;
+    while (g < handbacks.length && ms > handbacks[g]) g++;
+    if (!cur || g !== k) {
+      cur = { start: ms, end: ms };
+      groups.push(cur);
+      k = g;
+    } else cur.end = ms;
+  }
+  const last = sorted.length ? sorted[sorted.length - 1] : -Infinity;
+  const closed = handbacks.length > 0 && last <= handbacks[handbacks.length - 1];
+  return { groups, closed };
+}
+
 function timeline(file) {
   const subs = subagentsOf(file);
   const bySpawn = new Map(subs.filter(s => s.toolUseId).map(s => [s.toolUseId, s.id]));
@@ -51,6 +115,8 @@ function timeline(file) {
   const sec = ms => Math.round((ms - first) / 100) / 10;
   const duration = sec(last);
 
+  const handbacks = handbacksOf(sources, bySpawn);
+
   // One usage map for the whole session, the same way the scan counts it, so
   // the totals agree; each response is owned by the file it first appears in.
   const usage = new Map();
@@ -59,18 +125,23 @@ function timeline(file) {
   const agents = [];
 
   for (const src of sources) {
+    const meta = src.meta;
+    const back = meta && !isTeammate(meta) ? handbacks.get(meta.toolUseId) : null;
+    const times = [];
+    for (const r of src.records) {
+      const ms = msOf(r);
+      if (!Number.isNaN(ms)) times.push(ms);
+    }
+    const { groups, closed } = spansOf(times, back ? back.times : []);
+    const spans = groups.map(g => ({ start: sec(g.start), end: sec(g.end) }));
+    if (meta) for (const sp of spans) events.push({ t: sp.start, agent: src.id, kind: "start" });
+
     const seenTools = new Set();
     let tools = 0;
     let model = null;
-    let start = null;
-    let end = null;
     for (const r of src.records) {
-      const ms = r.timestamp ? Date.parse(r.timestamp) : NaN;
+      const ms = msOf(r);
       const t = Number.isNaN(ms) ? null : sec(ms);
-      if (t !== null) {
-        if (start === null) start = t;
-        end = t;
-      }
       if (r.type !== "assistant") continue;
       if (realModel(r.message?.model)) model = r.message.model;
       const rid = r.message?.id || r.requestId || r.uuid;
@@ -91,7 +162,6 @@ function timeline(file) {
       }
     }
 
-    const meta = src.meta;
     if (!meta) {
       agents.push({ id: "lead", role: "Lead", type: "lead", model, parent: null, team: null, color: null, spans: [{ start: 0, end: duration }], usd: 0, tools, finished: null });
       continue;
@@ -105,11 +175,13 @@ function timeline(file) {
       parent: meta.parentAgentId || (teammate ? null : "lead"),
       team: meta.teamName,
       color: meta.color,
-      spans: start === null ? [] : [{ start, end }],
+      spans,
       usd: 0,
       tools,
-      finished: meta.finished,
+      finished: typeof meta.finished === "boolean" ? meta.finished : closed,
     });
+    for (const sp of spans) events.push({ t: sp.end, agent: src.id, kind: "end" });
+    if (back) for (const ms of back.times) events.push({ t: sec(ms), agent: src.id, kind: "handback", target: back.parent });
   }
 
   // Price each response on its own, at the first record that carried it.

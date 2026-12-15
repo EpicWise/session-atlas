@@ -46,7 +46,38 @@ test("teammates are agents in their team, typed by spawnedAgentType", () => {
   assert.ok(!t2.events.some(e => e.kind === "spawn" || e.kind === "handback"));
 });
 
+test("foreground handback is the tool result", () => {
+  const h = tl.events.filter(e => e.kind === "handback" && e.agent === "fg1");
+  assert.deepEqual(h.map(e => [e.t, e.target]), [[40, "lead"]]);
+});
+test("background handback is the delivered notification, not the launch or the enqueue", () => {
+  const h = tl.events.filter(e => e.kind === "handback" && e.agent === "bg1");
+  assert.deepEqual(h.map(e => e.t), [61, 150]);
+});
+test("a resumed subagent has two spans", () => {
+  assert.deepEqual(agent("bg1").spans, [{ start: 3, end: 58 }, { start: 101, end: 148 }]);
+  assert.equal(agent("bg1").finished, true);
+});
+test("a nested handback goes to its parent", () => {
+  const h = tl.events.find(e => e.kind === "handback" && e.agent === "nest1");
+  assert.deepEqual([h.t, h.target], [21, "bg1"]);
+});
+
 // Beyond the brief: the shape the office floor will draw from.
+test("one start and end event per span, on the child", () => {
+  const se = tl.events.filter(e => (e.kind === "start" || e.kind === "end") && e.agent === "bg1");
+  assert.deepEqual(se.map(e => [e.kind, e.t]), [["start", 3], ["end", 58], ["start", 101], ["end", 148]]);
+});
+test("finished without meta: did the last span end with a handback", () => {
+  assert.equal(agent("fg1").finished, true);
+  assert.deepEqual(agent("fg1").spans, [{ start: 2, end: 38 }]);
+  assert.equal(agent("nometa").finished, false);
+  assert.ok(!tl.events.some(e => e.kind === "handback" && e.agent === "nometa"));
+});
+test("no handback for a ghost spawn or a launch acknowledgement", () => {
+  const h = tl.events.filter(e => e.kind === "handback");
+  assert.deepEqual(h.map(e => [e.agent, e.t]).sort(), [["bg1", 150], ["bg1", 61], ["fg1", 40], ["nest1", 21]]);
+});
 test("session times, the lead and one span per agent", () => {
   assert.equal(tl.session, "s-team");
   assert.equal(tl.startedAt, "2026-12-01T10:00:00.000Z");
@@ -55,7 +86,6 @@ test("session times, the lead and one span per agent", () => {
   const lead = agent("lead");
   assert.deepEqual([lead.role, lead.type, lead.parent, lead.team, lead.color, lead.model], ["Lead", "lead", null, null, null, "claude-opus-5-5"]);
   assert.deepEqual(lead.spans, [{ start: 0, end: 152 }]);
-  assert.deepEqual(agent("bg1").spans, [{ start: 3, end: 148 }]);
   assert.equal(agent("bg1").model, "claude-sonnet-5-5");
   assert.equal(agent("bg1").finished, true);
   assert.equal(agent("fg1").role, "Map the repo");

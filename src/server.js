@@ -12,6 +12,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { execFile } = require("child_process");
 const { transcript, subagentTranscript } = require("./transcript");
+const { timeline } = require("./timeline");
 const { parseSession } = require("./scan");
 const { runChat } = require("./chat");
 const version = require("./version");
@@ -137,6 +138,11 @@ function serve({ model, html, port = 4317, projectsDir, onRebuild, onRestart, te
       if (!s) return send(res, 404, { error: "unknown session" });
       return send(res, 200, { ...transcript(s.file), running: runs.has(s.id) });
     }
+    if ((m = /^\/api\/session\/([\w-]+)\/timeline$/.exec(url.pathname))) {
+      const s = sessionOf(m[1]);
+      if (!s) return send(res, 404, { error: "unknown session" });
+      return send(res, 200, timeline(s.file));
+    }
     if (url.pathname === "/api/version") {
       const cur = version.current();
       const latest = await version.latest(cur.repo, { force: url.searchParams.get("check") === "1" });
@@ -165,14 +171,49 @@ function serve({ model, html, port = 4317, projectsDir, onRebuild, onRestart, te
       if (!s) return send(res, 404, { error: "unknown session" });
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
       res.write(": live\n\n");
+      // Subagents write to <dir>/<id>/subagents/, which may not exist yet: watch
+      // it once it appears (noticed via the main file, the session folder or the
+      // project folder). Every watcher feeds the same debounce.
       let timer = null;
-      const watcher = fs.watch(s.file, () => {
+      let closed = false;
+      const changed = () => {
         clearTimeout(timer);
         timer = setTimeout(() => res.write(`event: changed\ndata: ${Date.now()}\n\n`), 400);
+      };
+      const watchers = new Map(); // path -> fs.FSWatcher
+      const watch = (p, fn) => {
+        if (closed || watchers.has(p)) return true;
+        try {
+          const w = fs.watch(p, fn);
+          w.on("error", () => {});
+          watchers.set(p, w);
+          return true;
+        } catch {
+          return false; // not there (yet)
+        }
+      };
+      const sessionDir = path.join(path.dirname(s.file), s.id);
+      const subDir = path.join(sessionDir, "subagents");
+      const follow = (announce = true) => {
+        if (watchers.has(subDir)) return;
+        if (watch(subDir, changed)) {
+          if (announce) changed(); // a new folder may already hold a file
+          return;
+        }
+        watch(sessionDir, () => follow());
+      };
+      watch(s.file, () => {
+        follow();
+        changed();
       });
+      watch(path.dirname(s.file), (_e, name) => {
+        if (!name || name === s.id) follow();
+      });
+      follow(false);
       const ping = setInterval(() => res.write(": ping\n\n"), 25000);
       req.on("close", () => {
-        watcher.close();
+        closed = true;
+        for (const w of watchers.values()) w.close();
         clearInterval(ping);
         clearTimeout(timer);
       });
