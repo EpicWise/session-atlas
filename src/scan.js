@@ -3,6 +3,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { addUsage, usageByModel } = require("./usage");
 
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 const SPAWN_TOOLS = new Set(["Agent", "Task"]);
@@ -163,37 +164,11 @@ function absorbTools(record, acc, cwd) {
       if (/\bgh\s+pr\s+merge\b/.test(cmd)) acc.prsMerged++;
     }
   }
-  // One API response is written as several records that repeat its usage:
-  // count each response once, keeping its final (largest) output count.
-  const u = record.message?.usage;
-  if (u && record.type === "assistant") {
-    const id = record.message.id || record.requestId || record.uuid;
-    const prev = acc.usage.get(id);
-    if (!prev || (u.output_tokens || 0) >= (prev.u.output_tokens || 0)) acc.usage.set(id, { u, model: record.message.model });
-  }
-}
-
-// Token totals per model, split the way prices are: input, cache writes
-// (5 minute / 1 hour), cache reads, output.
-function usageByModel(acc) {
-  const by = {};
-  for (const { u, model } of acc.usage.values()) {
-    if (!model || model.startsWith("<")) continue;
-    const m = (by[model] ||= { input: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, output: 0 });
-    const cc = u.cache_creation || {};
-    const w1h = cc.ephemeral_1h_input_tokens || 0;
-    const w5m = cc.ephemeral_5m_input_tokens ?? Math.max(0, (u.cache_creation_input_tokens || 0) - w1h);
-    m.input += u.input_tokens || 0;
-    m.cacheWrite5m += w5m;
-    m.cacheWrite1h += w1h;
-    m.cacheRead += u.cache_read_input_tokens || 0;
-    m.output += u.output_tokens || 0;
-  }
-  return by;
+  addUsage(acc.usage, record);
 }
 
 function totals(acc) {
-  const byModel = usageByModel(acc);
+  const byModel = usageByModel(acc.usage);
   let tokens = 0, outputTokens = 0;
   for (const m of Object.values(byModel)) {
     tokens += m.input + m.cacheWrite5m + m.cacheWrite1h + m.output;
