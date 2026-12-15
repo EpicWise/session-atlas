@@ -300,7 +300,7 @@ Behaviour to build (from the spec):
 - Phone width: stage scales to fit (CSS `transform: scale()` on a wrapper from the container width); panel stacks below.
 
 - [ ] **Step 1:** `npm run build` → succeeds; `npm test` → all pass.
-- [ ] **Step 2: Verify replay in the browser.** `node bin/atlas.js serve --open`, then open `#floor/ba19deee-8d36-44a0-9b13-b516594c79d6` (or any session with ≥ 3 subagents on this machine). Expected: a lead room and one room per subagent type; one desk per subagent; pressing play moves the clock, bubbles show real tool calls, dots fly on hires and reports; the final spend equals the cost shown for that session elsewhere in Atlas; the gap before a late subagent plays in about 3 s at 8×.
+- [ ] **Step 2: Verify replay in the browser.** `node bin/atlas.js serve --open`, then open `#floor/<session-id>` for any session with ≥ 3 subagents on your machine. Expected: a lead room and one room per subagent type; one desk per subagent; pressing play moves the clock, bubbles show real tool calls, dots fly on hires and reports; the final spend equals the cost shown for that session elsewhere in Atlas; the gap before a late subagent plays in about 3 s at 8×.
 - [ ] **Step 3: Verify live.** Start a Claude Code session that runs two background subagents; open its floor while it runs. Expected: desks appear when each subagent starts, bubbles update within ~1 s of each tool call, the "Live" marker shows.
 - [ ] **Step 4: Verify edges.** A session with teammates only shows a team room and no dots; the static `session-atlas.html` shows the `serve` note on `#floor/<id>`; with reduced motion on (System Settings → Accessibility → Display) nothing travels.
 - [ ] **Step 5:** Commit `feat: office floor view with replay and live mode`.
