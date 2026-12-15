@@ -118,9 +118,26 @@ function subagentsOf(file) {
     const id = name.replace(/^agent-/, "").replace(/\.jsonl$/, "");
     let meta = {};
     try {
-      meta = JSON.parse(fs.readFileSync(path.join(dir, name.replace(/\.jsonl$/, ".meta.json")), "utf8"));
+      meta = JSON.parse(fs.readFileSync(path.join(dir, name.replace(/\.jsonl$/, ".meta.json")), "utf8")) || {};
     } catch {}
-    return { id, file: path.join(dir, name), toolUseId: meta.toolUseId || null, type: meta.agentType || "subagent", description: meta.description || "" };
+    if (typeof meta !== "object") meta = {};
+    const field = k => meta[k] ?? null;
+    return {
+      id,
+      file: path.join(dir, name),
+      toolUseId: field("toolUseId"),
+      type: meta.agentType || "subagent",
+      description: field("description"),
+      parentAgentId: field("parentAgentId"),
+      teamName: field("teamName"),
+      taskKind: field("taskKind"),
+      spawnedAgentType: field("spawnedAgentType"),
+      name: field("name"),
+      model: field("model"),
+      color: field("color"),
+      finished: field("finished"),
+      requestShape: field("requestShape"),
+    };
   });
 }
 
@@ -150,4 +167,4 @@ function subagentTranscript(file, agentId) {
   return { ...sub, file: undefined, items: toItems(readJsonl(sub.file)) };
 }
 
-module.exports = { transcript, subagentTranscript, toItems, readJsonl };
+module.exports = { transcript, subagentTranscript, subagentsOf, toItems, toolSummary, readJsonl };
