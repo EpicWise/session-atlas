@@ -383,10 +383,16 @@ function readDecisionLogs(dirs) {
 // --- parse cache ------------------------------------------------------------------
 // Parsing every transcript takes seconds; most haven't changed since last time.
 // Each parsed session is cached against its file's size and modified time (and
-// its subagents'). The cache key includes a hash of this file, so any change to
-// the parser throws the cache away.
+// its subagents'). The cache key includes a hash of the parser's source (this
+// file and the usage rule it caches token counts by), so changing either throws
+// the cache away. Prices aren't cached: they are applied after the cache.
 const CACHE_FILE = path.join(HOME, ".session-atlas", "cache", "sessions.json");
-const PARSER = require("crypto").createHash("sha1").update(fs.readFileSync(__filename)).digest("hex").slice(0, 12);
+const PARSER_FILES = [__filename, path.join(__dirname, "usage.js")];
+const PARSER = (() => {
+  const h = require("crypto").createHash("sha1");
+  for (const f of PARSER_FILES) h.update(fs.readFileSync(f));
+  return h.digest("hex").slice(0, 12);
+})();
 
 function signature(file) {
   const st = fs.statSync(file);
@@ -454,4 +460,4 @@ function scan(root, { cache = true, cacheFile = CACHE_FILE } = {}) {
   return { sessions, decisions: readDecisionLogs(dirs), reused };
 }
 
-module.exports = { scan, parseSession };
+module.exports = { scan, parseSession, PARSER_FILES };

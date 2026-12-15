@@ -114,3 +114,10 @@ test("a session file in two project folders counts once, keeping the newer copy"
   assert.equal(copies[0].lastPrompt, "Carry on here");
   assert.equal(all.length, 12);
 });
+
+test("the parse cache key covers the usage rule as well as the parser", () => {
+  const { PARSER_FILES } = require("../src/scan");
+  const names = PARSER_FILES.map(f => require("path").basename(f));
+  assert.ok(names.includes("scan.js"));
+  assert.ok(names.includes("usage.js"));
+});

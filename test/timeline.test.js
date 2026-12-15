@@ -112,3 +112,14 @@ test("a teammate's model and role come from its records and meta", () => {
   assert.equal(t2.agents.find(a => a.id === "tm2").model, "claude-opus-5-5");
   assert.equal(t2.agents.find(a => a.id === "tm2").role, "docs-writer");
 });
+
+test("a non-string meta description still becomes a string role", () => {
+  const fs = require("fs");
+  const r = makeTeamProjects();
+  const meta = path.join(r, "-work-team", "s-team", "subagents", "agent-fg1.meta.json");
+  fs.writeFileSync(meta, JSON.stringify({ agentType: "Explore", description: 123, toolUseId: "t-fg" }));
+  const t = timeline(path.join(r, "-work-team", "s-team.jsonl"));
+  const fg = t.agents.find(a => a.id === "fg1");
+  assert.strictEqual(fg.role, "123");
+  assert.strictEqual((fg.role || "?").trim().charAt(0), "1");
+});

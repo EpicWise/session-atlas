@@ -12,6 +12,9 @@
   const HEADROOM = 120;        // stage space above the top room for its card and avatars
   const FOOTROOM = 40;
   const SIDE = 50;
+  // The server calls a session active while a file was written in the last 120 s.
+  // Live mode refetches this long after the last change so it can notice the end.
+  const QUIET_MS = 125000;
 
   const $root = () => document.getElementById("viewFloor");
   const reduceMotion = () => window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -49,6 +52,7 @@
     showId++;
     if (!F) return;
     cancelAnimationFrame(F.raf);
+    if (F.sched) F.sched.stop();
     if (F.es) F.es.close();
     if (F.ro) F.ro.disconnect();
     F = null;
@@ -97,7 +101,8 @@
       sid, deps, root, body, tl,
       mode: tl.active ? "live" : "replay",
       p: 0, playing: false, speed: 8, last: 0,
-      dots: new Map(), drawn: {}, es: null, ro: null, raf: 0,
+      dots: new Map(), drawn: {}, es: null, ro: null, raf: 0, sched: null,
+      lastT: null, redraw: true,
     };
     build();
     if (tl.active) follow(id);
@@ -105,32 +110,75 @@
   }
 
   // --- live updates ------------------------------------------------------------------
+  // Refetches of a live session. Building a timeline is slow on large sessions,
+  // so only one fetch runs at a time: changes that arrive meanwhile mark it dirty
+  // and it fetches once more when the current one finishes. A quiet timer refetches
+  // `quietMs` after the last change (or the last still-active result) so a session
+  // that stops being written is seen to end. Timers are injected for the tests.
+  function refetcher({ load, apply, quietMs = QUIET_MS, setTimer = setTimeout, clearTimer = clearTimeout }) {
+    let busy = false, dirty = false, stopped = false, timer = null;
+    const disarm = () => { if (timer !== null) clearTimer(timer); timer = null; };
+    function arm() {
+      if (stopped) return;
+      disarm();
+      timer = setTimer(() => { timer = null; request(); }, quietMs);
+    }
+    async function request() {
+      if (stopped) return;
+      if (busy) { dirty = true; return; }
+      busy = true;
+      try {
+        do {
+          dirty = false;
+          let tl = null;
+          try { tl = await load(); } catch { tl = null; }
+          if (stopped) return;
+          if (!tl) { arm(); continue; } // a failed fetch tries again after the quiet time
+          apply(tl);
+          if (tl.active) arm(); else disarm();
+        } while (dirty && !stopped);
+      } finally {
+        busy = false;
+      }
+    }
+    return {
+      arm,
+      request,
+      changed() { arm(); return request(); },
+      stop() { stopped = true; disarm(); },
+      get busy() { return busy; },
+      get armed() { return timer !== null; },
+    };
+  }
+
+  // The view mode after a refetch: live stays live only while the session is active.
+  const nextMode = (mode, tl) => (mode === "live" && !tl.active ? "replay" : mode);
+
   function follow(id) {
+    const load = () => F.deps.api(`/api/session/${encodeURIComponent(F.sid)}/timeline`);
+    F.sched = refetcher({ load, apply: tl => { if (id === showId && F) applyRefetch(tl); } });
+    F.sched.arm(); // a session that went quiet just before it was opened still ends
     if (!window.EventSource) return;
     const es = new EventSource(`/api/session/${encodeURIComponent(F.sid)}/live?token=${encodeURIComponent(F.deps.token)}`);
     F.es = es;
-    es.addEventListener("changed", async () => {
-      let tl;
-      try {
-        tl = await F.deps.api(`/api/session/${encodeURIComponent(F.sid)}/timeline`);
-      } catch {
-        return;
-      }
-      if (id !== showId || !F) return;
-      const same = tl.agents.map(a => a.id + "/" + a.type + "/" + a.team).join() === F.tl.agents.map(a => a.id + "/" + a.type + "/" + a.team).join();
-      const wasLive = F.mode === "live";
-      F.tl = tl;
-      if (wasLive && !tl.active) {
-        F.mode = "replay";
-        F.p = Infinity; // ended while watching: land on the end and its summary
-      }
-      if (same && wasLive === (F.mode === "live")) {
-        F.pb = FloorModel.playback(tl);
-        Object.assign(F, derive(tl, F.pos));
-        F.drawn = {};
-        drawPlayer();
-      } else build();
-    });
+    es.addEventListener("changed", () => { if (id === showId && F) F.sched.changed(); });
+  }
+
+  function applyRefetch(tl) {
+    const same = tl.agents.map(a => a.id + "/" + a.type + "/" + a.team).join() === F.tl.agents.map(a => a.id + "/" + a.type + "/" + a.team).join();
+    const wasLive = F.mode === "live";
+    F.tl = tl;
+    F.mode = nextMode(F.mode, tl);
+    if (wasLive && F.mode !== "live") {
+      F.playing = false;
+      F.p = Infinity; // ended while watching: land on the end and its summary
+    }
+    if (same && wasLive === (F.mode === "live")) {
+      F.pb = FloorModel.playback(tl);
+      Object.assign(F, derive(tl, F.pos));
+      F.drawn = {};
+      drawPlayer();
+    } else build();
   }
 
   // Everything read from the timeline besides the layout: rebuilt on every fetch,
@@ -175,6 +223,7 @@
     F.pb = FloorModel.playback(tl);
     F.layout = FloorModel.layoutFloor(tl);
     F.drawn = {};
+    F.redraw = true;
     F.dots.clear();
     if (F.p === Infinity) F.p = F.pb.duration;
     F.p = Math.min(F.p, F.pb.duration);
@@ -320,6 +369,7 @@
     F.el.scaler.style.transform = `scale(${s})`;
     F.el.scaler.style.left = `${Math.max(0, (cw - F.size.W * s) / 2)}px`;
     F.el.stage.style.height = `${Math.ceil(F.size.H * s)}px`;
+    F.redraw = true;
   }
 
   // --- player ------------------------------------------------------------------------
@@ -328,9 +378,10 @@
 
   function drawPlayer() {
     const { tl, pb, el } = F;
+    F.redraw = true; // the player's nodes are new and empty
     if (F.mode === "live") {
       el.player.innerHTML = `
-        <span class="chip bg-crail-50 text-crail-700"><span class="w-1.5 h-1.5 rounded-full bg-crail mr-1.5 animate-pulse"></span>Live</span>
+        <span class="chip bg-crail-50 text-crail-700"><span class="w-1.5 h-1.5 rounded-full bg-crail mr-1.5 motion-safe:animate-pulse"></span>Live</span>
         <div class="flex flex-col min-w-[110px]"><span data-clock class="font-mono text-base text-ink tabular-nums"></span><span class="eyebrow">since the session started</span></div>
         <span class="text-xs text-muted flex-1 min-w-[160px]">Following the transcript as it is written.</span>
         <button type="button" data-replay class="btn border border-line bg-white text-ink hover:bg-pampas-50">Replay from start</button>`;
@@ -359,7 +410,8 @@
       <div class="flex gap-1" role="group" aria-label="Speed">
         ${SPEEDS.map(s => `<button type="button" data-speed="${s}" aria-pressed="${s === F.speed}" class="font-mono text-[11px] rounded-md px-2 min-h-[28px] border ${s === F.speed ? "border-ink bg-ink text-white" : "border-line bg-white text-ink hover:bg-pampas-50"}">${s}×</button>`).join("")}
       </div>
-      <button type="button" data-restart class="btn border border-line bg-white text-ink hover:bg-pampas-50">Restart</button>`;
+      <button type="button" data-restart class="btn border border-line bg-white text-ink hover:bg-pampas-50">Restart</button>${tl.active ? `
+      <button type="button" data-live class="btn border border-crail bg-crail-50 text-crail-700 hover:bg-crail-100">Back to live</button>` : ""}`;
     el.clock = el.player.querySelector("[data-clock]");
     el.fill = el.player.querySelector("[data-fill]");
     el.thumb = el.player.querySelector("[data-thumb]");
@@ -377,7 +429,19 @@
     drawPlayer();
   }
 
+  // Back from a replay to following the session, with the data already fetched.
+  function backToLive() {
+    if (!F.tl.active) return;
+    F.mode = "live";
+    F.playing = false;
+    F.dots.clear();
+    F.drawn = {};
+    drawPlayer();
+  }
+
   function onPlayer(e) {
+    F.redraw = true;
+    if (e.target.closest("[data-live]")) return backToLive();
     if (e.target.closest("[data-replay]")) return restart();
     if (e.target.closest("[data-restart]")) return restart();
     const sp = e.target.closest("[data-speed]");
@@ -409,6 +473,7 @@
     else return;
     e.preventDefault();
     F.dots.clear();
+    F.redraw = true;
   }
 
   // --- the frame loop ----------------------------------------------------------------
@@ -426,8 +491,18 @@
       }
       t = F.pb.toRun(F.p);
     }
-    draw(t, now);
+    if (shouldDraw({ live: F.mode === "live", playing: F.playing, forced: F.redraw, t, lastT: F.lastT, dotsInFlight: F.inFlight })) {
+      F.redraw = false;
+      F.lastT = t;
+      draw(t, now);
+    }
     F.raf = requestAnimationFrame(frame);
+  }
+
+  // A paused replay that hasn't moved, with no dot still travelling, looks the
+  // same as the last frame: skip it. Seek, speed, resize and refetch force a draw.
+  function shouldDraw({ live, playing, forced, t, lastT, dotsInFlight }) {
+    return Boolean(live || playing || forced || dotsInFlight || t !== lastT);
   }
 
   function setOnce(key, value, apply) {
@@ -559,7 +634,7 @@
   function summary(st) {
     const { tl, deps } = F;
     const subs = tl.agents.length - 1;
-    const share = tl.topTierShare == null ? "" : ` ${Math.round(tl.topTierShare * 100)}% of the spend went to Opus or Fable-tier models.`;
+    const share = tl.topTierShare == null || !(st.spend > 0) ? "" : ` ${Math.round(tl.topTierShare * 100)}% of the spend went to Opus or Fable-tier models.`;
     return `<p class="m-0 flex-1 min-w-[240px] text-sm leading-relaxed text-ink">Ran for ${span(tl.duration)} with the lead and ${subs} subagent${subs === 1 ? "" : "s"}. Spent ${deps.money(st.spend)}.${share}</p>
       <button type="button" data-again class="btn bg-crail text-white hover:bg-crail-700 px-4">Replay again</button>`;
   }
@@ -578,6 +653,7 @@
       if (age < 0) F.dots.delete(k);
     });
     let svg = "";
+    let moving = false;
     F.dots.forEach(({ e, t0 }, k) => {
       const age = t - e.t;
       const f = still ? 0.5 : Math.min(1, (now - t0) / TRAVEL_MS);
@@ -588,13 +664,15 @@
       }
       const a = F.pos[e.agent], b = F.pos[e.target];
       const p = f < 0.5 ? lerp(a, hub, f * 2) : lerp(hub, b, (f - 0.5) * 2);
+      if (!still) moving = true;
       const color = e.kind === "spawn" ? "#C15F3C" : "#23211E";
       svg += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="7" fill="${color}" stroke="#FFFFFF" stroke-width="2"/>`;
     });
+    F.inFlight = moving; // a dot still travelling needs the next frame
     setOnce("dots", svg, v => (F.el.dots.innerHTML = v));
   }
   const lerp = (a, b, f) => ({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f });
 
-  if (typeof module === "object" && module.exports) module.exports = { derive, endWord };
+  if (typeof module === "object" && module.exports) module.exports = { derive, endWord, refetcher, nextMode, shouldDraw, QUIET_MS };
   else window.AtlasFloor = { show, hide };
 })();

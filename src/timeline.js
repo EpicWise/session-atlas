@@ -169,7 +169,7 @@ function timeline(file) {
     const teammate = isTeammate(meta);
     agents.push({
       id: src.id,
-      role: (teammate && meta.name) || meta.description || firstPrompt(src.records) || "Subagent",
+      role: String((teammate && meta.name) || meta.description || firstPrompt(src.records) || "Subagent"),
       type: teammate ? meta.spawnedAgentType || meta.type : meta.type,
       model: model || meta.model,
       parent: meta.parentAgentId || (teammate ? null : "lead"),
