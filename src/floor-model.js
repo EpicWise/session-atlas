@@ -7,7 +7,7 @@
   var NAMED = { red: "#c25450", orange: "#d97757", yellow: "#d9a441", green: "#788c5d", blue: "#6a9bcc", purple: "#8e7cc3", pink: "#d27fa6", cyan: "#5fa8a8" };
   var CYCLE = ["#6a9bcc", "#788c5d", "#B1ADA1", "#d97757"];
 
-  var DESK = 3;       // desk spacing
+  var DESK = 5;       // desk spacing: room for an avatar and its tool bubble beside it
   var PAD = 2;        // room padding
   var GAP = 2;        // space between rooms
   var MARGIN = 2;     // plane margin

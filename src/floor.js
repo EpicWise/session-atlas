@@ -126,11 +126,33 @@
       }
       if (same && wasLive === (F.mode === "live")) {
         F.pb = FloorModel.playback(tl);
+        Object.assign(F, derive(tl, F.pos));
         F.drawn = {};
         drawPlayer();
       } else build();
     });
   }
+
+  // Everything read from the timeline besides the layout: rebuilt on every fetch,
+  // so a live refetch with the same agents still sees new events, spans and spend.
+  function derive(tl, pos) {
+    return {
+      agentById: new Map(tl.agents.map(a => [a.id, a])),
+      maxUsd: Math.max(0.0001, ...tl.agents.map(a => a.usd || 0)),
+      msgEvents: tl.events.filter(e => (e.kind === "spawn" || e.kind === "handback") && e.target && pos[e.agent] && pos[e.target]),
+    };
+  }
+
+  // How the log words a span's "end": the last end of a finished agent is
+  // "finished"; live, the end of a still-open span is only the latest record (null: not shown).
+  function endWord(agentById, e, live) {
+    const a = agentById.get(e.agent);
+    const last = a && a.spans.length > 0 && a.spans[a.spans.length - 1].end === e.t;
+    if (last && a.finished) return "finished";
+    if (last && live) return null;
+    return "stopped";
+  }
+  const msgKey = e => `${e.t}|${e.agent}|${e.kind}|${e.target}`;
 
   // Live: the clock is wall time since the start, so a subagent whose last span is
   // still open (not finished) is working until a record says otherwise.
@@ -178,9 +200,7 @@
       if (r.spot) { F.pos.lead = { x: r.spot.x * PX, y: r.spot.y * PX }; F.roomOf.lead = r; }
       r.desks.forEach(d => { F.pos[d.agent] = { x: d.x * PX, y: d.y * PX }; F.roomOf[d.agent] = r; });
     });
-    F.agentById = new Map(tl.agents.map(a => [a.id, a]));
-    F.maxUsd = Math.max(0.0001, ...tl.agents.map(a => a.usd || 0));
-    F.msgEvents = tl.events.filter(e => (e.kind === "spawn" || e.kind === "handback") && e.target && F.pos[e.agent] && F.pos[e.target]);
+    Object.assign(F, derive(tl, F.pos));
 
     const hub = { x: L.hub.x * PX, y: L.hub.y * PX, r: L.hub.r * PX };
     const lines = L.rooms.map(r => {
@@ -212,13 +232,14 @@
       const href = a.id === "lead" ? `#session/${esc(F.sid)}` : `#session/${esc(F.sid)}/${esc(a.id)}`;
       const initial = esc((a.role || "?").trim().charAt(0).toUpperCase() || "?");
       return `<div class="floor-bb" style="left:${F.pos[a.id].x}px;top:${F.pos[a.id].y}px">
-        <a href="${href}" data-agent="${esc(a.id)}" title="${esc(a.role)}" class="absolute bottom-0 left-0 -translate-x-1/2 flex flex-col items-center gap-1 no-underline">
-          <span data-bubble class="hidden floor-pop font-mono text-[10px] leading-4 px-2 py-0.5 rounded bg-ink text-white whitespace-nowrap max-w-[220px] overflow-hidden text-ellipsis"></span>
-          <span data-av class="relative w-[26px] h-[26px]">
+        <a href="${href}" data-agent="${esc(a.id)}" title="${esc(a.role)}" class="group absolute bottom-[16px] left-[-13px] w-[26px] h-[26px] no-underline focus:outline-none">
+          <span data-av class="absolute inset-0 rounded-full group-focus-visible:ring-2 group-focus-visible:ring-crail">
             <span data-ring class="hidden absolute inset-0 rounded-full border-2 floor-ring" style="border-color:${color}"></span>
             <span data-face class="absolute inset-0 rounded-full border-2 border-white flex items-center justify-center text-[12px] font-semibold text-white" style="background:${color}">${initial}</span>
           </span>
-          <span data-label class="font-mono text-[10px] leading-4 px-1.5 rounded bg-white/90 border border-line text-ink whitespace-nowrap"></span>
+          <span class="${a.id === "lead" ? "" : "hidden group-hover:block group-focus-visible:block "}absolute bottom-full mb-1 left-1/2 -translate-x-1/2 font-mono text-[10px] leading-[14px] px-1.5 rounded bg-white border border-line text-ink whitespace-nowrap">${esc(a.id === "lead" ? "Lead" : cut(a.role, 28))}</span>
+          <span data-label class="hidden absolute top-full mt-0.5 left-1/2 -translate-x-1/2 font-mono text-[10px] leading-[14px] px-1.5 rounded bg-white/90 border border-line text-muted whitespace-nowrap"></span>
+          <span data-bubble class="hidden floor-pop absolute left-[32px] top-0 w-max max-w-[120px] font-mono text-[10px] leading-[13px] px-1.5 py-0.5 rounded bg-ink text-white line-clamp-2 break-all"></span>
         </a>
       </div>`;
     }).join("");
@@ -446,14 +467,15 @@
       const a = st.agents[aid];
       if (!a) return;
       const agent = F.agentById.get(aid);
-      const label = a.status === "notStarted" || a.status === "between" ? STATUS[a.status] : aid === "lead" ? "Lead" : cut(agent.role, 13);
+      // Status words stay on the desk; names show on hover or focus (and in the roster).
+      const label = a.status === "notStarted" || a.status === "between" ? STATUS[a.status] : "";
       const key = `${a.status}|${a.bubble || ""}|${label}`;
       setOnce("a:" + aid, key, () => {
         const face = node.querySelector("[data-face]");
         const av = node.querySelector("[data-av]");
         const bubble = node.querySelector("[data-bubble]");
         node.querySelector("[data-label]").textContent = label;
-        node.querySelector("[data-label]").classList.toggle("text-muted", a.status !== "working" && a.status !== "done");
+        node.querySelector("[data-label]").classList.toggle("hidden", !label);
         av.classList.toggle("invisible", a.status === "notStarted");
         av.style.opacity = a.status === "between" ? "0.45" : "1";
         node.querySelector("[data-ring]").classList.toggle("hidden", a.status !== "working");
@@ -461,7 +483,7 @@
         face.innerHTML = a.status === "done"
           ? `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>`
           : esc((agent.role || "?").trim().charAt(0).toUpperCase() || "?");
-        bubble.textContent = a.bubble ? cut(a.bubble, 48) : "";
+        bubble.textContent = a.bubble || "";
         bubble.classList.toggle("hidden", !a.bubble);
         if (a.bubble) bubble.title = a.bubble;
         node.setAttribute("aria-label", `${aid === "lead" ? "Lead" : agent.role}: ${STATUS[a.status]}. Open its conversation.`);
@@ -509,19 +531,10 @@
       if (e.kind === "spawn") return `hired ${e.text || who(e.target)}`;
       if (e.kind === "handback") return `reported back to ${who(e.target)}`;
       if (e.kind === "start") return "started";
-      if (e.kind === "end") {
-        const a = F.agentById.get(e.agent);
-        const last = a && a.spans.length && a.spans[a.spans.length - 1].end === e.t;
-        return last && a.finished ? "finished" : "stopped";
-      }
+      if (e.kind === "end") return endWord(F.agentById, e, live) || "stopped";
       return e.kind;
     };
-    // Live, the end of a still-open span is just the latest record, not a stop.
-    const openEnd = e => {
-      const a = live && e.kind === "end" && F.agentById.get(e.agent);
-      return a && !a.finished && a.spans.length > 0 && a.spans[a.spans.length - 1].end === e.t;
-    };
-    const entries = st.log.filter(e => !openEnd(e));
+    const entries = st.log.filter(e => e.kind !== "end" || endWord(F.agentById, e, live) !== null);
     const log = entries.length
       ? entries.map(e => `<div class="flex gap-2 items-baseline text-[11px]">
           <span class="font-mono text-muted w-12 flex-none tabular-nums">${clock(e.t)}</span>
@@ -556,22 +569,21 @@
   function drawDots(t, now) {
     const hub = { x: F.layout.hub.x * PX, y: F.layout.hub.y * PX };
     const still = reduceMotion();
-    // F.dots: event index -> wall time the dot set off. An entry stays while the
-    // message is current so a finished dot doesn't set off again.
-    F.msgEvents.forEach((e, i) => {
-      const age = t - e.t;
-      const current = age >= 0 && age <= MESSAGE_AGE;
-      if (current && !F.dots.has(i)) F.dots.set(i, now);
-      if (age < 0) F.dots.delete(i);
+    // F.dots: message key -> { e, t0 = wall time the dot set off }. An entry stays
+    // while the message is current so a finished dot doesn't set off again. Keyed
+    // by the event itself, so a live refetch that adds events keeps dots in flight.
+    F.msgEvents.forEach(e => {
+      const age = t - e.t, k = msgKey(e);
+      if (age >= 0 && age <= MESSAGE_AGE && !F.dots.has(k)) F.dots.set(k, { e, t0: now });
+      if (age < 0) F.dots.delete(k);
     });
     let svg = "";
-    F.dots.forEach((t0, i) => {
-      const e = F.msgEvents[i];
+    F.dots.forEach(({ e, t0 }, k) => {
       const age = t - e.t;
       const f = still ? 0.5 : Math.min(1, (now - t0) / TRAVEL_MS);
       const arrived = still ? age > MESSAGE_AGE : f >= 1;
-      if (arrived) {
-        if (age > MESSAGE_AGE) F.dots.delete(i);
+      if (arrived || age < 0) {
+        if (age > MESSAGE_AGE || age < 0) F.dots.delete(k);
         return;
       }
       const a = F.pos[e.agent], b = F.pos[e.target];
@@ -583,5 +595,6 @@
   }
   const lerp = (a, b, f) => ({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f });
 
-  window.AtlasFloor = { show, hide };
+  if (typeof module === "object" && module.exports) module.exports = { derive, endWord };
+  else window.AtlasFloor = { show, hide };
 })();

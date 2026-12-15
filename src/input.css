@@ -39,7 +39,7 @@
 .floor-hatch { background: repeating-linear-gradient(135deg, rgba(177, 173, 161, 0.7) 0 1.5px, transparent 1.5px 4px); }
 @keyframes floor-ring { 0% { transform: scale(1); opacity: 0.9; } 100% { transform: scale(1.9); opacity: 0; } }
 @keyframes floor-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
-@keyframes floor-pop { 0% { transform: scale(0.6); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes floor-pop { 0% { opacity: 0; } 100% { opacity: 1; } }
 .floor-ring { animation: floor-ring 1.6s ease-out infinite; }
 .floor-bob { animation: floor-bob 1.8s ease-in-out infinite; }
 .floor-pop { animation: floor-pop 0.25s ease-out; }
