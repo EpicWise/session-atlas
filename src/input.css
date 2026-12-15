@@ -31,3 +31,19 @@
   .atlas-shimmer { animation: none; color: #4A4740; background: none; }
   .atlas-pulse { animation: none; }
 }
+
+/* Office floor: an isometric plane drawn with CSS 3D transforms. Billboards are
+   zero-size anchors on the plane, turned back to face the viewer. */
+.floor-plane { transform: rotateX(55deg) rotateZ(-45deg); transform-style: preserve-3d; }
+.floor-bb { position: absolute; width: 0; height: 0; transform: translateZ(3px) rotateZ(45deg) rotateX(-55deg); }
+.floor-hatch { background: repeating-linear-gradient(135deg, rgba(177, 173, 161, 0.7) 0 1.5px, transparent 1.5px 4px); }
+@keyframes floor-ring { 0% { transform: scale(1); opacity: 0.9; } 100% { transform: scale(1.9); opacity: 0; } }
+@keyframes floor-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+@keyframes floor-pop { 0% { transform: scale(0.6); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+.floor-ring { animation: floor-ring 1.6s ease-out infinite; }
+.floor-bob { animation: floor-bob 1.8s ease-in-out infinite; }
+.floor-pop { animation: floor-pop 0.25s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .floor-ring, .floor-bob, .floor-pop { animation: none; }
+  .floor-ring { opacity: 0.6; }
+}

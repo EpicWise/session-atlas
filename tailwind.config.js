@@ -1,6 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 module.exports = {
-  content: ["./src/render.js", "./src/client.js", "./src/help.js"],
+  content: ["./src/render.js", "./src/client.js", "./src/help.js", "./src/floor.js"],
   theme: {
     extend: {
       colors: {

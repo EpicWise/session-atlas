@@ -63,7 +63,7 @@ function archive(from, to) {
 function css() {
   const root = path.join(__dirname, "..");
   const file = path.join(root, "dist", "atlas.css");
-  const sources = ["src/render.js", "src/client.js", "src/help.js", "src/input.css", "tailwind.config.js"].map(f => path.join(root, f));
+  const sources = ["src/render.js", "src/client.js", "src/help.js", "src/floor.js", "src/input.css", "tailwind.config.js"].map(f => path.join(root, f));
   const built = fs.existsSync(file) ? fs.statSync(file).mtimeMs : 0;
   if (!built || sources.some(f => fs.existsSync(f) && fs.statSync(f).mtimeMs > built)) {
     console.log("Building styles…");
