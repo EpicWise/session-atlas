@@ -937,7 +937,7 @@
       agentId ? `<a href="#session/${s.id}" class="hover:text-crail">${esc(cut(s.title, 40).toUpperCase())}</a>` : "",
     ].filter(Boolean).join("<span>/</span>");
     $("#sessionMeta").textContent = `${when(s.first)} → ${when(s.last)} · ${s.repo} · ${num(s.tokens)} tokens · ${s.subagents} subagents · ${s.commits} commits · ${s.prs.length} PRs`;
-    $("#sessionActions").innerHTML = (window.ATLAS_TOKEN ? `<button type="button" data-terminal="${s.id}" class="btn border border-line bg-white text-ink hover:bg-pampas-50">Open in Terminal</button>` : "") + copyButton(resumeCmd(s)) + (s.cluster ? `<a href="#graph/${s.cluster}/${s.id}" class="btn border border-line bg-white text-ink hover:bg-pampas-50">In graph</a>` : "");
+    $("#sessionActions").innerHTML = (window.ATLAS_TOKEN ? `<button type="button" data-terminal="${s.id}" class="btn border border-line bg-white text-ink hover:bg-pampas-50">Open in Terminal</button>` : "") + copyButton(resumeCmd(s)) + (s.cluster ? `<a href="#graph/${s.cluster}/${s.id}" class="btn border border-line bg-white text-ink hover:bg-pampas-50">In graph</a>` : "") + (window.ATLAS_TOKEN && s.subagents > 0 ? `<a href="#floor/${s.id}" class="btn border border-line bg-white text-ink hover:bg-pampas-50">Watch on the floor</a>` : "");
     $("#transcriptHeading").textContent = agentId ? "Subagent conversation" : "Conversation";
 
     if (!window.ATLAS_TOKEN) {
@@ -1582,20 +1582,23 @@
     const graphView = view === "graph";
     const sessionView = view === "session";
     const listView = view === "sessions";
+    const floorView = view === "floor";
     const show = (el, on) => {
       $(el).classList.toggle("hidden", !on);
       $(el).classList.toggle("flex", on);
     };
-    show("#viewOverview", !graphView && !sessionView && !listView);
+    show("#viewOverview", !graphView && !sessionView && !listView && !floorView);
     show("#viewGraph", graphView);
     show("#viewSession", sessionView);
     show("#viewSessions", listView);
+    show("#viewFloor", floorView);
+    if (!floorView) window.AtlasFloor.hide();
     if (!sessionView && live) {
       live.close();
       live = null;
     }
     document.querySelectorAll("[data-tab]").forEach(el => {
-      const on = el.dataset.tab === (graphView ? "graph" : listView ? "sessions" : sessionView ? "" : "overview");
+      const on = el.dataset.tab === (graphView ? "graph" : listView ? "sessions" : sessionView || floorView ? "" : "overview");
       el.classList.toggle("bg-ink", on);
       el.classList.toggle("text-white", on);
       el.classList.toggle("text-muted", !on);
@@ -1607,11 +1610,12 @@
     }
     if (sessionView) showSession(a, b);
     if (listView) sessionsView(params);
-    const viewKey = graphView ? `graph/${current.cluster}` : sessionView ? `session/${a}/${b || ""}` : listView ? "sessions" : "overview";
+    if (floorView) window.AtlasFloor.show(a, { api, esc, money, session: sessions.get(a), token: window.ATLAS_TOKEN });
+    const viewKey = graphView ? `graph/${current.cluster}` : sessionView ? `session/${a}/${b || ""}` : listView ? "sessions" : floorView ? `floor/${a}` : "overview";
     // Picking a session inside the same idea keeps your place on the page.
     if (viewKey !== lastView) window.scrollTo({ top: 0 });
     lastView = viewKey;
-    if (!graphView && !sessionView && !listView && params.get("to") === "decisions") {
+    if (!graphView && !sessionView && !listView && !floorView && params.get("to") === "decisions") {
       $('section[aria-label="Decision log"]')?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   }

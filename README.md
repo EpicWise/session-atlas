@@ -30,6 +30,12 @@ With `serve`, each session page can also continue the session:
   copy (`--fork-session`). Two processes never write the same transcript.
 - Each message re-sends the session's context, so it costs about what the same message would cost in the terminal.
 
+A session with subagents also has **Watch on the floor**: the run drawn as an office, with the lead's room and one room
+per subagent type or team around a hub. Each subagent gets a desk, shows its latest tool call while it works, and a dot
+crosses the floor when the lead hires it and when it reports back. Beside the floor: spend, tool calls, who spent what,
+and a log. A finished session replays with play, seek and 4×–32× speeds, and long quiet stretches are shortened and
+marked on the seek bar. A session still being written plays live and updates as its transcripts change.
+
 `serve` binds to 127.0.0.1 only. API calls need a token that changes on every start and is embedded in the page,
 requests whose Host header isn't local are refused, and POSTs from another origin are refused.
 

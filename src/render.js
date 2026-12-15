@@ -19,6 +19,8 @@ const esc = v => String(v ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<":
 
 function render(model, { css, archive, token = null, version = null }) {
   const client = fs.readFileSync(path.join(__dirname, "client.js"), "utf8");
+  const floorModel = fs.readFileSync(path.join(__dirname, "floor-model.js"), "utf8");
+  const floor = fs.readFileSync(path.join(__dirname, "floor.js"), "utf8");
   const { fullGraph, texts, ...data } = model;
   const json = JSON.stringify(data).replace(/</g, "\\u003c");
   const k = model.kpis;
@@ -264,6 +266,9 @@ function render(model, { css, archive, token = null, version = null }) {
       </div>
     </div>
 
+    <!-- Office floor: filled by floor.js -->
+    <div id="viewFloor" class="hidden flex-col gap-[18px]"></div>
+
   </main>
 </div>
 <div id="restartOverlay" role="status" aria-live="polite" class="hidden fixed inset-0 z-50 bg-pampas/80 backdrop-blur-sm items-center justify-center p-4">
@@ -274,6 +279,8 @@ function render(model, { css, archive, token = null, version = null }) {
   </div>
 </div>
 <script>window.ATLAS = ${json}; window.ATLAS_TOKEN = ${JSON.stringify(token)}; window.ATLAS_VERSION = ${JSON.stringify(version).replace(/</g, "\\u003c")};</script>
+<script>${floorModel}</script>
+<script>${floor}</script>
 <script>${client}</script>
 </body>
 </html>`;
